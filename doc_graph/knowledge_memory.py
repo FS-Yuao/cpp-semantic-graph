@@ -16,6 +16,21 @@ from datetime import datetime, timezone
 import finding_store as fs
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
+DEFAULT_INDEX_MAX_CHARS = 4000
+DEFAULT_CONDITIONS_MAX_CHARS = 240
+MAX_RECALL_CHARS_LIMIT = 100000
+GUIDANCE_TEXT = (
+    "Read source/conditions before reuse. confirmed is a caller report; "
+    "similarity and symbol existence do not verify correctness."
+)
+
+
+def _is_strict_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _dump_json(payload) -> str:
+    return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
 def _now():
@@ -208,17 +223,155 @@ def _source_state(conn, doc):
         return "missing_or_unreadable"
 
 
+def _annotate_finding_state(conn, finding, caller_project_id, revision="", doc_cache=None):
+    if finding.get("historical_snapshot"):
+        finding["reuse_state"] = "historical"
+    elif finding.get("project_id", caller_project_id) != caller_project_id:
+        finding["reuse_state"] = "check_portable_conditions"
+    elif finding.get("status", "active") != "active":
+        finding["reuse_state"] = "historical"
+    elif revision and finding.get("revision", "") != revision:
+        finding["reuse_state"] = "revision_requires_revalidation"
+    else:
+        finding["reuse_state"] = "caller_confirmed" if finding.get("confidence") == "confirmed" else "unverified"
+
+    doc_id = finding.get("source_document_id")
+    if doc_id:
+        if doc_cache is not None and doc_id in doc_cache:
+            doc, src_state = doc_cache[doc_id]
+        else:
+            doc = conn.execute("SELECT * FROM memory_document WHERE id=?", (doc_id,)).fetchone()
+            src_state = _source_state(conn, doc) if doc else "legacy_source_not_snapshotted"
+            if doc_cache is not None:
+                doc_cache[doc_id] = (doc, src_state)
+    else:
+        doc = None
+        src_state = "legacy_source_not_snapshotted"
+
+    finding["source_state"] = src_state
+    if not finding.get("historical_snapshot") and doc and (not doc["current"] or src_state != "unchanged"):
+        finding["reuse_state"] = "source_requires_revalidation"
+    return finding
+
+
+def _project_index_finding(finding, conditions_max_chars):
+    raw_conditions = finding.get("conditions") or ""
+    return {
+        "id": finding["id"],
+        "ftype": finding["ftype"],
+        "project_id": finding["project_id"],
+        "scope": finding["scope"],
+        "confidence": finding["confidence"],
+        "status": finding["status"],
+        "title": finding["title"],
+        "conditions": raw_conditions[:conditions_max_chars],
+        "conditions_truncated": len(raw_conditions) > conditions_max_chars,
+        "reuse_state": finding["reuse_state"],
+        "source_state": finding["source_state"],
+    }
+
+
 def recall(project_id, keyword, db_path, revision="", include_portable=True,
-           include_history=False, limit=10):
-    if not keyword.strip() or len(keyword) > 2048 or not 1 <= limit <= 50:
+           include_history=False, limit=10, view="full", max_chars=None,
+           conditions_max_chars=DEFAULT_CONDITIONS_MAX_CHARS):
+    """Recall project/portable findings and (in full view) matching document chunks.
+
+    When view="index", returns projected L0 finding cards under max_chars budget
+    plus integer matched_documents; if findings is empty while matched_documents > 0,
+    call recall(..., view="full") to inspect matched document chunks.
+    """
+    if (not isinstance(keyword, str) or not keyword.strip() or len(keyword) > 2048
+            or not _is_strict_int(limit) or not 1 <= limit <= 50):
         raise ValueError("keyword required (max 2048 chars), limit must be 1..50")
+    if not isinstance(include_portable, bool) or not isinstance(include_history, bool):
+        raise ValueError("include_portable and include_history must be booleans")
+    if not isinstance(revision, str):
+        raise ValueError("revision must be a string")
+    if not isinstance(view, str) or view not in ("full", "index"):
+        raise ValueError("view must be 'full' or 'index'")
+    if max_chars is not None and (not _is_strict_int(max_chars) or not 1 <= max_chars <= MAX_RECALL_CHARS_LIMIT):
+        raise ValueError(f"max_chars must be an integer between 1 and {MAX_RECALL_CHARS_LIMIT}")
+    if not _is_strict_int(conditions_max_chars) or not 1 <= conditions_max_chars <= 4000:
+        raise ValueError("conditions_max_chars must be an integer between 1 and 4000")
+
     conn = connect(db_path)
     try:
-        _root(conn, project_id)
+        project_root = _root(conn, project_id)
         # Filter by project BEFORE LIMIT; common words in other projects cannot
         # crowd out local evidence. CJK phrase fallback avoids char-only noise.
         tokens = [keyword, *fs.expand_synonyms(keyword)]
         expression = fs._fts_tokens(" ".join(tokens))
+
+        findings, matched_finding_ids = fs.search_findings_with_total(
+            keyword=keyword,
+            limit=limit,
+            db_path=db_path,
+            status="active,stale,superseded,revoked" if include_history else "active",
+            project_id=project_id,
+            include_portable=include_portable,
+        )
+        known = {f["id"] for f in findings}
+        if not include_history:
+            sym_findings, sym_matched_ids = fs.get_findings_by_symbols_with_total(
+                [keyword], db_path=db_path, project_id=project_id, max_items=limit
+            )
+            matched_finding_ids |= sym_matched_ids
+            for f in sym_findings:
+                if f["id"] not in known and len(findings) < limit:
+                    findings.append(f)
+                    known.add(f["id"])
+        total_matched = len(matched_finding_ids)
+
+        doc_cache = {}
+        for finding in findings:
+            _annotate_finding_state(conn, finding, project_id, revision=revision, doc_cache=doc_cache)
+
+        if view == "index":
+            matched_documents = 0
+            if expression:
+                matched_documents = conn.execute(
+                    """SELECT COUNT(DISTINCT d.id)
+                       FROM memory_fts JOIN memory_chunk c ON c.id=memory_fts.chunk_id
+                       JOIN memory_document d ON d.id=c.document_id
+                       WHERE memory_fts MATCH ? AND d.project_id=?
+                         AND ((d.current=1 AND d.status='active') OR ?)""",
+                    (expression, project_id, include_history),
+                ).fetchone()[0]
+
+            effective_max_chars = max_chars if max_chars is not None else DEFAULT_INDEX_MAX_CHARS
+            projected = [_project_index_finding(f, conditions_max_chars) for f in findings]
+
+            def _build_index_payload(items):
+                return {
+                    "view": "index",
+                    "project_id": project_id,
+                    "query": keyword,
+                    "revision": revision,
+                    "findings": items,
+                    "matched_documents": int(matched_documents),
+                    "returned_count": len(items),
+                    "total_matched": total_matched,
+                    "truncated": len(items) < total_matched,
+                    "max_chars": effective_max_chars,
+                }
+
+            accepted = []
+            best = _build_index_payload(accepted)
+            if len(_dump_json(best)) <= effective_max_chars:
+                for item in projected:
+                    trial = _build_index_payload(accepted + [item])
+                    if len(_dump_json(trial)) <= effective_max_chars:
+                        accepted.append(item)
+                        best = trial
+                    else:
+                        break
+            return best
+
+        for finding in findings:
+            # Keep initial recall bounded; get_memory reads the complete record.
+            finding["detail_truncated"] = len(finding["detail"]) > 1200
+            finding["detail"] = finding["detail"][:1200]
+
         rows = conn.execute("""SELECT c.*, d.project_id,d.path,d.title,d.content_hash,d.revision,d.current,
                      d.id AS doc_id,bm25(memory_fts) AS score
             FROM memory_fts JOIN memory_chunk c ON c.id=memory_fts.chunk_id
@@ -226,62 +379,98 @@ def recall(project_id, keyword, db_path, revision="", include_portable=True,
             WHERE memory_fts MATCH ? AND d.project_id=? AND ((d.current=1 AND d.status='active') OR ?)
             ORDER BY (instr(c.content, ?) > 0) DESC, score LIMIT ?""",
             (expression, project_id, include_history, keyword, limit * 5)).fetchall() if expression else []
-        docs = {}
         matches = []
         for row in rows:
             r = dict(row)
-            if r["doc_id"] not in docs:
+            if r["doc_id"] not in doc_cache:
                 d = conn.execute("SELECT * FROM memory_document WHERE id=?", (r["doc_id"],)).fetchone()
-                docs[r["doc_id"]] = _source_state(conn, d)
-            r["source_state"] = docs[r["doc_id"]]
-            r["source_path"] = str(_root(conn, project_id) / r["path"])
+                doc_cache[r["doc_id"]] = (d, _source_state(conn, d))
+            r["source_state"] = doc_cache[r["doc_id"]][1]
+            r["source_path"] = str(project_root / r["path"])
             r["revision_matches"] = (not revision or r["revision"] == revision)
             r["excerpt_truncated"] = len(r["content"]) > 1200
             r["content"] = r["content"][:1200]
             matches.append(r)
-        findings = fs.search_findings(keyword=keyword, limit=limit, db_path=db_path,
-                                     status="active,stale,superseded,revoked" if include_history else "active",
-                                     project_id=project_id, include_portable=include_portable)
-        known = {f["id"] for f in findings}
-        if not include_history:
-            for f in fs.get_findings_by_symbols([keyword], db_path=db_path, project_id=project_id):
-                if f["id"] not in known and len(findings) < limit:
-                    findings.append(f)
-                    known.add(f["id"])
-        for finding in findings:
-            if finding["project_id"] != project_id:
-                finding["reuse_state"] = "check_portable_conditions"
-            elif finding["status"] != "active":
-                finding["reuse_state"] = "historical"
-            elif revision and finding["revision"] != revision:
-                finding["reuse_state"] = "revision_requires_revalidation"
-            else:
-                finding["reuse_state"] = "caller_confirmed" if finding["confidence"] == "confirmed" else "unverified"
-            doc_id = finding.get("source_document_id")
-            doc = conn.execute("SELECT * FROM memory_document WHERE id=?", (doc_id,)).fetchone() if doc_id else None
-            finding["source_state"] = _source_state(conn, doc) if doc else "legacy_source_not_snapshotted"
-            if doc and (not doc["current"] or finding["source_state"] != "unchanged"):
-                finding["reuse_state"] = "source_requires_revalidation"
-            # Keep initial recall bounded; get_memory reads the complete record.
-            finding["detail_truncated"] = len(finding["detail"]) > 1200
-            finding["detail"] = finding["detail"][:1200]
-        ids = [f["id"] for f in findings] + [m["doc_id"] for m in matches[:limit]]
-        edges = []
+
+        doc_candidates = matches[:limit]
+        base_doc_truncated = len(matches) > limit or len(rows) == limit * 5
+        ids = [f["id"] for f in findings] + [m["doc_id"] for m in doc_candidates]
+        raw_edges = []
         if ids:
             ph = ",".join("?" for _ in ids)
-            edges = [dict(r) for r in conn.execute(
-                f"SELECT * FROM memory_edge WHERE src IN ({ph}) ORDER BY created_at DESC LIMIT 100", ids)]
-        return {"project_id": project_id, "query": keyword, "revision": revision,
-                "findings": findings, "documents": matches[:limit], "edges": edges,
-                "document_matches_truncated": len(matches) > limit or len(rows) == limit * 5,
-                "guidance": "Read source/conditions before reuse. confirmed is a caller report; similarity and symbol existence do not verify correctness."}
+            raw_edges = [dict(r) for r in conn.execute(
+                f"SELECT * FROM memory_edge WHERE src IN ({ph}) ORDER BY created_at DESC LIMIT 101", ids)]
+        edges_over_cap = len(raw_edges) > 100
+        edges = raw_edges[:100]
+
+        if max_chars is None:
+            return {"project_id": project_id, "query": keyword, "revision": revision,
+                    "findings": findings, "documents": doc_candidates, "edges": edges,
+                    "document_matches_truncated": base_doc_truncated,
+                    "guidance": GUIDANCE_TEXT}
+
+        def _build_full_payload(f_items, d_items, e_items):
+            doc_trunc = base_doc_truncated or (len(d_items) < len(doc_candidates))
+            any_clipped = (
+                (len(f_items) < total_matched)
+                or doc_trunc
+                or edges_over_cap
+                or (len(e_items) < len(edges))
+            )
+            return {
+                "project_id": project_id,
+                "query": keyword,
+                "revision": revision,
+                "findings": f_items,
+                "documents": d_items,
+                "edges": e_items,
+                "document_matches_truncated": doc_trunc,
+                "guidance": GUIDANCE_TEXT,
+                "returned_count": len(f_items),
+                "total_matched": total_matched,
+                "truncated": any_clipped,
+                "max_chars": max_chars,
+            }
+
+        accepted_f, accepted_d, accepted_e = [], [], []
+        best_full = _build_full_payload(accepted_f, accepted_d, accepted_e)
+        if len(_dump_json(best_full)) <= max_chars:
+            for f_item in findings:
+                trial = _build_full_payload(accepted_f + [f_item], [], [])
+                if len(_dump_json(trial)) <= max_chars:
+                    accepted_f.append(f_item)
+                    best_full = trial
+                else:
+                    break
+            if len(accepted_f) == len(findings):
+                for d_item in doc_candidates:
+                    trial = _build_full_payload(accepted_f, accepted_d + [d_item], [])
+                    if len(_dump_json(trial)) <= max_chars:
+                        accepted_d.append(d_item)
+                        best_full = trial
+                    else:
+                        break
+                if len(accepted_d) == len(doc_candidates):
+                    kept_ids = {x["id"] for x in accepted_f} | {x["doc_id"] for x in accepted_d}
+                    eligible_edges = [e for e in edges if e["src"] in kept_ids]
+                    for e_item in eligible_edges:
+                        trial = _build_full_payload(accepted_f, accepted_d, accepted_e + [e_item])
+                        if len(_dump_json(trial)) <= max_chars:
+                            accepted_e.append(e_item)
+                            best_full = trial
+                        else:
+                            break
+        return best_full
     finally:
         conn.close()
 
 
-def get_memory(memory_id, project_id, db_path, offset=0, max_chars=12000, snapshot_hash=""):
-    if offset < 0 or not 1 <= max_chars <= 30000:
+def get_memory(memory_id, project_id, db_path, offset=0, max_chars=12000, snapshot_hash="", revision=""):
+    if (not _is_strict_int(offset) or not _is_strict_int(max_chars)
+            or offset < 0 or not 1 <= max_chars <= 30000):
         raise ValueError("invalid text page")
+    if not isinstance(snapshot_hash, str) or not isinstance(revision, str):
+        raise ValueError("snapshot_hash and revision must be strings")
     conn = connect(db_path)
     try:
         _root(conn, project_id)
@@ -306,6 +495,7 @@ def get_memory(memory_id, project_id, db_path, offset=0, max_chars=12000, snapsh
                     raise ValueError("finding revision not found")
                 item = json.loads(historic[0])
                 item["historical_snapshot"] = True
+            _annotate_finding_state(conn, item, project_id, revision=revision)
             item["history"] = [{"snapshot_hash": r[0], "saved_at": r[1]} for r in conn.execute(
                 "SELECT snapshot_hash,saved_at FROM finding_revision WHERE finding_id=? ORDER BY saved_at DESC", (memory_id,))]
             field = "detail"

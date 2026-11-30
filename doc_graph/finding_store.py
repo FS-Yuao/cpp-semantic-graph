@@ -320,15 +320,13 @@ def backfill_embeddings(db_path: str = DEFAULT_DB) -> int:
         conn.close()
 
 
-def search_findings(keyword: str = "", symbol: str = "", ftype: str = "",
-                    status: str = "active",
-                    limit: int = 10, db_path: str = DEFAULT_DB, *,
-                    project_id: str | None = None, include_portable: bool = False) -> list[dict]:
-    """检索经验结论：关键词（FTS5 词法 + 向量语义 RRF 融合）/ 符号锚定 / 类型 可组合。
-
-    词法路命中字面词（符号名/崩溃），向量路命中同义改述（"程序挂了"→"崩溃"）。
-    向量依赖 fastembed，不可用时自动降级为纯词法，不硬失败。
-    """
+def search_findings_with_total(
+    keyword: str = "", symbol: str = "", ftype: str = "",
+    status: str = "active",
+    limit: int = 10, db_path: str = DEFAULT_DB, *,
+    project_id: str | None = None, include_portable: bool = False,
+) -> tuple[list[dict], set[str]]:
+    """检索经验结论并返回 (top_limit_items, all_matched_ids_in_scope)。"""
     conn = _get_conn(db_path)
     try:
         statuses = [s.strip() for s in status.split(",") if s.strip()]
@@ -353,7 +351,7 @@ def search_findings(keyword: str = "", symbol: str = "", ftype: str = "",
             # 生命周期衰减排序：加成（证据+新鲜度）优先，同分再看更新时间
             rows = sorted(rows, key=lambda r: (_lifecycle_boost(r), r["updated_at"] or ""),
                           reverse=True)
-            return [_row_to_finding(r) for r in rows[:limit]]
+            return [_row_to_finding(r) for r in rows[:limit]], {r["id"] for r in rows}
 
         # ── 词法路：finding_fts MATCH 命中 id 集合（含同义表扩展）──
         expanded = " ".join([keyword] + expand_synonyms(keyword))
@@ -389,7 +387,11 @@ def search_findings(keyword: str = "", symbol: str = "", ftype: str = "",
 
         # ── RRF 融合（词法命中为基础，向量增强排序；两路皆空则无结果）──
         if not lexical_ids and not vector_ids:
-            return []
+            return [], set()
+        by_id = {r["id"]: r for r in rows}
+        matched_ids = {fid for fid in lexical_ids if fid in by_id}
+        if not matched_ids:
+            return [], set()
         lexical_ranked = [r["id"] for r in
                           sorted((r for r in rows if r["id"] in lexical_ids),
                                  key=lambda r: (0 if keyword.lower() in (r["title"] + " " + r["detail"]).lower() else 1,
@@ -398,26 +400,41 @@ def search_findings(keyword: str = "", symbol: str = "", ftype: str = "",
 
         # 生命周期衰减：RRF 分乘 (1 + 0.5*加成)——证据充分/新鲜者接近名次内上浮，
         # 不改变 RRF 大名次格局（RRF 分差远大于 0.5 加成的量级差异被限制在邻名次）
-        by_id = {r["id"]: r for r in rows}
         scored = [(s * (1.0 + 0.5 * _lifecycle_boost(by_id[fid])), fid)
                   for fid, s in fused if fid in by_id]
         scored.sort(reverse=True)
-        return [_row_to_finding(by_id[fid]) for _, fid in scored]
+        return [_row_to_finding(by_id[fid]) for _, fid in scored], matched_ids
     finally:
         conn.close()
 
 
-def get_findings_by_symbols(symbol_names: list[str],
-                            limit_per_symbol: int = 3,
-                            db_path: str = DEFAULT_DB, *,
-                            project_id: str | None = None) -> list[dict]:
-    """按符号名集合批量取锚定的 findings（供 doc_graph_search join 用）。
+def search_findings(keyword: str = "", symbol: str = "", ftype: str = "",
+                    status: str = "active",
+                    limit: int = 10, db_path: str = DEFAULT_DB, *,
+                    project_id: str | None = None, include_portable: bool = False) -> list[dict]:
+    """检索经验结论：关键词（FTS5 词法 + 向量语义 RRF 融合）/ 符号锚定 / 类型 可组合。
 
-    匹配规则：finding_symbol.symbol_name 与传入名相等，或互为 ClassName::Method
-    的同类前缀（如 finding 锚定 QueryBootChain，BFS 收集到同名符号）。
+    词法路命中字面词（符号名/崩溃），向量路命中同义改述（"程序挂了"→"崩溃"）。
+    向量依赖 fastembed，不可用时自动降级为纯词法，不硬失败。
     """
+    items, _ = search_findings_with_total(
+        keyword=keyword, symbol=symbol, ftype=ftype, status=status,
+        limit=limit, db_path=db_path, project_id=project_id,
+        include_portable=include_portable,
+    )
+    return items
+
+
+def get_findings_by_symbols_with_total(
+    symbol_names: list[str],
+    limit_per_symbol: int = 3,
+    db_path: str = DEFAULT_DB, *,
+    project_id: str | None = None,
+    max_items: int | None = None,
+) -> tuple[list[dict], set[str]]:
+    """按符号名集合批量取锚定的 findings 并返回 (capped_items, all_matched_ids)。"""
     if not symbol_names:
-        return []
+        return [], set()
     names = set()
     for s in symbol_names:
         if not s:
@@ -426,7 +443,7 @@ def get_findings_by_symbols(symbol_names: list[str],
         names.add(base)
         names.add(base.split("::")[0])  # ClassName::Method → 也匹配 ClassName 锚定
     if not names:
-        return []
+        return [], set()
 
     conn = _get_conn(db_path)
     try:
@@ -445,9 +462,26 @@ def get_findings_by_symbols(symbol_names: list[str],
                 uniq.append(r)
         # 生命周期衰减排序：加成优先，同分再看更新时间
         uniq.sort(key=lambda r: (_lifecycle_boost(r), r["updated_at"] or ""), reverse=True)
-        return [_row_to_finding(r) for r in uniq[: max(limit_per_symbol * len(names), 10)]]
+        cap = max_items if max_items is not None else max(limit_per_symbol * len(names), 10)
+        return [_row_to_finding(r) for r in uniq[:cap]], seen
     finally:
         conn.close()
+
+
+def get_findings_by_symbols(symbol_names: list[str],
+                            limit_per_symbol: int = 3,
+                            db_path: str = DEFAULT_DB, *,
+                            project_id: str | None = None) -> list[dict]:
+    """按符号名集合批量取锚定的 findings（供 doc_graph_search join 用）。
+
+    匹配规则：finding_symbol.symbol_name 与传入名相等，或互为 ClassName::Method
+    的同类前缀（如 finding 锚定 QueryBootChain，BFS 收集到同名符号）。
+    """
+    items, _ = get_findings_by_symbols_with_total(
+        symbol_names, limit_per_symbol=limit_per_symbol,
+        db_path=db_path, project_id=project_id,
+    )
+    return items
 
 
 def revoke_finding(finding_id: str, reason: str = "",

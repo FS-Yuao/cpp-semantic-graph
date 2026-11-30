@@ -1,10 +1,12 @@
 """Temporary-database tests for durable project memory and rebuild invariants."""
 import concurrent.futures
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -278,6 +280,460 @@ class MemoryTests(unittest.TestCase):
         rows = query.bridge_symbol_to_cppsg("Target::Verify", code)
         self.assertEqual([r["parent_class"] for r in rows], ["Target"])
         self.assertEqual(query.bridge_symbol_to_cppsg("Absent::Verify", code), [])
+
+    def _capture_file(self, project, rel_path, text, revision="r1"):
+        root = self.a if project == "a" else self.b
+        target = root / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        return memory.capture_document(project, rel_path, revision, self.db)["document_id"]
+
+    def test_mv02_legacy_signatures_and_mcp_wrappers_compatible(self):
+        doc = self.capture()
+        f = self.remember(doc, confidence="confirmed", evidence_key="ev-mv02")
+
+        recalled = memory.recall("a", "rollbacktoken", self.db)
+        self.assertEqual(
+            set(recalled.keys()),
+            {"project_id", "query", "revision", "findings", "documents",
+             "edges", "document_matches_truncated", "guidance"},
+        )
+        expected_finding_keys = {
+            "id", "ftype", "title", "detail", "symbols", "source", "status",
+            "confidence", "tags", "created_at", "updated_at", "evidence_count",
+            "last_confirmed", "project_id", "scope", "revision", "conditions",
+            "source_document_id", "reuse_state", "source_state", "detail_truncated",
+        }
+        self.assertEqual(set(recalled["findings"][0].keys()), expected_finding_keys)
+
+        st = memory.status(self.db)
+        self.assertEqual(set(st.keys()), {"schema", "projects", "documents", "findings_by_project", "edges"})
+        self.assertEqual(len(st["projects"]), 2)
+
+        import mcp_server
+        telemetry_file = str(self.root / "telemetry.jsonl")
+        with patch.dict(os.environ, {"DOC_GRAPH_DB": self.db}), patch.object(mcp_server, "TELEMETRY_PATH", telemetry_file):
+            st_mcp = json.loads(mcp_server.memory_store(action="status", project_id=""))
+            self.assertEqual(st_mcp["documents"], st["documents"])
+            rec_mcp = json.loads(mcp_server.memory_recall("a", "rollbacktoken"))
+            self.assertEqual(set(rec_mcp.keys()), set(recalled.keys()))
+            get_mcp = json.loads(mcp_server.memory_get("a", f["id"]))
+            self.assertEqual(get_mcp["id"], f["id"])
+            self.assertEqual(get_mcp["source_state"], "unchanged")
+            self.assertEqual(get_mcp["reuse_state"], "caller_confirmed")
+
+            tools = {t.name: t.parameters for t in mcp_server.mcp._tool_manager.list_tools()}
+            self.assertEqual(sorted(tools["memory_recall"]["required"]), ["keyword", "project_id"])
+            for k in ("view", "max_chars", "conditions_max_chars"):
+                self.assertIn(k, tools["memory_recall"]["properties"])
+            self.assertEqual(sorted(tools["memory_get"]["required"]), ["memory_id", "project_id"])
+            self.assertIn("revision", tools["memory_get"]["properties"])
+
+    def test_mv02_memory_cli_legacy_and_layered_parity(self):
+        doc = self.capture()
+        f = self.remember(doc, conditions="Cond " * 60, confidence="confirmed", evidence_key="ev-cli")
+        cli_path = str(Path(__file__).with_name("memory_cli.py"))
+        env = {**os.environ, "DOC_GRAPH_DB": self.db, "PYTHONDONTWRITEBYTECODE": "1"}
+
+        def run_cli(payload):
+            proc = subprocess.run(
+                [sys.executable, "-B", cli_path],
+                input=json.dumps(payload, ensure_ascii=False),
+                text=True,
+                capture_output=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            return proc.stdout.rstrip("\n"), json.loads(proc.stdout)
+
+        _, st1 = run_cli({"action": "status", "project_id": ""})
+        _, st2 = run_cli({"action": "status"})
+        self.assertEqual(st1, st2)
+
+        _, legacy_rec = run_cli({"action": "recall", "project_id": "a", "keyword": "rollbacktoken"})
+        self.assertIn("documents", legacy_rec)
+        self.assertEqual(legacy_rec["findings"][0]["id"], f["id"])
+
+        raw_l0, l0_rec = run_cli({
+            "action": "recall", "project_id": "a", "keyword": "rollbacktoken",
+            "view": "index", "max_chars": 1200, "conditions_max_chars": 80,
+        })
+        self.assertLessEqual(len(raw_l0), 1200)
+        self.assertEqual(l0_rec["view"], "index")
+        self.assertEqual(len(l0_rec["findings"][0]["conditions"]), 80)
+        self.assertTrue(l0_rec["findings"][0]["conditions_truncated"])
+
+        _, l1_get = run_cli({
+            "action": "get", "project_id": "a", "memory_id": f["id"], "revision": "r1",
+        })
+        self.assertEqual(l1_get["reuse_state"], "caller_confirmed")
+        self.assertEqual(l1_get["source_state"], "unchanged")
+
+    def test_mv03_index_projection_strips_detail_and_caps_conditions(self):
+        doc = self._capture_file("a", "long.md", "# Long\n\nrollbacktoken\n" + "Paragraph.\n" * 120)
+        long_detail = "Detailed analysis line. " * 160  # > 3800 chars
+        long_cond = "Applicable when condition holds; " * 25  # > 800 chars
+        self.remember(
+            doc,
+            title="rollbacktoken index projection check",
+            detail=long_detail,
+            conditions=long_cond,
+            symbols=["Pkg::Alpha", "Pkg::Beta", "Pkg::Gamma"],
+            confidence="confirmed",
+            evidence_key="ev-proj",
+        )
+        out = memory.recall("a", "rollbacktoken", self.db, view="index", conditions_max_chars=240)
+        self.assertEqual(
+            set(out.keys()),
+            {"view", "project_id", "query", "revision", "findings",
+             "matched_documents", "returned_count", "total_matched", "truncated", "max_chars"},
+        )
+        self.assertEqual(out["max_chars"], 4000)
+        self.assertEqual(out["returned_count"], 1)
+        self.assertEqual(out["total_matched"], 1)
+        self.assertFalse(out["truncated"])
+        card = out["findings"][0]
+        self.assertEqual(
+            set(card.keys()),
+            {"id", "ftype", "project_id", "scope", "confidence", "status",
+             "title", "conditions", "conditions_truncated", "reuse_state", "source_state"},
+        )
+        for forbidden in ("detail", "detail_truncated", "symbols", "source", "source_document_id"):
+            self.assertNotIn(forbidden, card)
+        self.assertEqual(len(card["conditions"]), 240)
+        self.assertTrue(card["conditions_truncated"])
+        serialized = json.dumps(out, ensure_ascii=False, indent=2)
+        self.assertLessEqual(len(serialized), 4000)
+
+    def test_mv03_max_chars_multi_hit_union_total_and_exact_boundary(self):
+        doc = self._capture_file("a", "union.md", "# Union\n\nUnionSym::Exec rules.\n")
+        # 4 lexical-only findings
+        for i in range(4):
+            self.remember(doc, title=f"UnionSym::Exec lexical rule {i}", detail=f"Lexical detail {i} " * 20,
+                          conditions=f"Cond lexical {i}")
+        # 1 overlap finding (matches BOTH lexical and symbol)
+        self.remember(doc, title="UnionSym::Exec overlap rule", detail="Overlap detail",
+                      conditions="Cond overlap", symbols=["UnionSym::Exec"])
+        # 2 symbol-only findings (title/detail do NOT contain UnionSym or Exec)
+        for j in range(2):
+            self.remember(doc, title=f"Silent anchor rule {j}", detail="Pure symbol backfill body",
+                          conditions=f"Cond sym {j}", symbols=["UnionSym::Exec"])
+
+        # Deduplicated union size = 4 + 1 + 2 = 7
+        all_out = memory.recall("a", "UnionSym::Exec", self.db, limit=10, view="index", max_chars=9000)
+        self.assertEqual(all_out["total_matched"], 7)
+        self.assertEqual(all_out["returned_count"], 7)
+        self.assertFalse(all_out["truncated"])
+
+        # When include_history=True, symbol backfill is disabled -> only 5 lexical matches
+        hist_out = memory.recall("a", "UnionSym::Exec", self.db, include_history=True, limit=10, view="index", max_chars=9000)
+        self.assertEqual(hist_out["total_matched"], 5)
+
+        # When limit < total_matched -> truncated MUST be True
+        lim_out = memory.recall("a", "UnionSym::Exec", self.db, limit=3, view="index", max_chars=9000)
+        self.assertEqual(lim_out["total_matched"], 7)
+        self.assertEqual(lim_out["returned_count"], 3)
+        self.assertTrue(lim_out["truncated"])
+
+        # Exact boundary check at k = 7 (all items; truncated=False takes 5 chars vs True 4 chars)
+        exact_all_len = len(json.dumps(all_out, ensure_ascii=False, indent=2))
+        self.assertTrue(1000 <= exact_all_len <= 9999)  # 4-digit max_chars matches 9000's 4 digits
+        at_all = memory.recall("a", "UnionSym::Exec", self.db, limit=10, view="index", max_chars=exact_all_len)
+        self.assertEqual(at_all["returned_count"], 7)
+        self.assertFalse(at_all["truncated"])
+        self.assertEqual(len(json.dumps(at_all, ensure_ascii=False, indent=2)), exact_all_len)
+
+        below_all = memory.recall("a", "UnionSym::Exec", self.db, limit=10, view="index", max_chars=exact_all_len - 1)
+        self.assertEqual(below_all["returned_count"], 6)
+        self.assertTrue(below_all["truncated"])
+        self.assertLessEqual(len(json.dumps(below_all, ensure_ascii=False, indent=2)), exact_all_len - 1)
+
+        # Exact boundary check at k = 2 (partial items)
+        probe_two = dict(all_out, findings=all_out["findings"][:2], returned_count=2, truncated=True, max_chars=1000)
+        exact_two_len = len(json.dumps(probe_two, ensure_ascii=False, indent=2))
+        if exact_two_len < 1000:
+            probe_two["max_chars"] = 500
+            exact_two_len = len(json.dumps(probe_two, ensure_ascii=False, indent=2))
+        at_two = memory.recall("a", "UnionSym::Exec", self.db, limit=10, view="index", max_chars=exact_two_len)
+        self.assertEqual(at_two["returned_count"], 2)
+        self.assertTrue(at_two["truncated"])
+        self.assertEqual(len(json.dumps(at_two, ensure_ascii=False, indent=2)), exact_two_len)
+
+        below_two = memory.recall("a", "UnionSym::Exec", self.db, limit=10, view="index", max_chars=exact_two_len - 1)
+        self.assertEqual(below_two["returned_count"], 1)
+        self.assertTrue(below_two["truncated"])
+        self.assertLessEqual(len(json.dumps(below_two, ensure_ascii=False, indent=2)), exact_two_len - 1)
+
+    def test_mv03_index_matched_documents_hint_and_telemetry_count(self):
+        # 2 documents in project a (one with 3 matching chunks), 1 document in project b; 0 findings initially
+        self._capture_file("a", "doc1.md", "# Doc1\n\npuredochint\n\n## Sec2\n\npuredochint\n\n## Sec3\n\npuredochint\n")
+        doc2 = self._capture_file("a", "doc2.md", "# Doc2\n\npuredochint extra\n")
+        self._capture_file("b", "docb.md", "# DocB\n\npuredochint other project\n")
+
+        out = memory.recall("a", "puredochint", self.db, view="index")
+        self.assertEqual(out["findings"], [])
+        self.assertEqual(out["returned_count"], 0)
+        self.assertEqual(out["total_matched"], 0)
+        self.assertFalse(out["truncated"])
+        self.assertIs(type(out["matched_documents"]), int)
+        self.assertEqual(out["matched_documents"], 2)  # distinct documents in project a, not chunks (4) or project b
+
+        # Turn to view="full" as guided by docstring -> retrieves chunks from project a
+        full = memory.recall("a", "puredochint", self.db, view="full")
+        self.assertGreaterEqual(len(full["documents"]), 2)
+
+        # Add 1 finding and verify mcp_server._count_results is NOT polluted by integer matched_documents
+        self.remember(doc2, title="puredochint rule", detail="Rule detail", conditions="When puredochint occurs")
+        import mcp_server
+        telemetry_file = str(self.root / "telemetry_hint.jsonl")
+        with patch.dict(os.environ, {"DOC_GRAPH_DB": self.db}), patch.object(mcp_server, "TELEMETRY_PATH", telemetry_file):
+            raw = mcp_server.memory_recall("a", "puredochint", view="index")
+            self.assertEqual(mcp_server._count_results(raw), 1)
+        self.assertIn("matched_documents", mcp_server.memory_recall.__doc__)
+        self.assertIn('view="full"', mcp_server.memory_recall.__doc__)
+
+    def test_mv03_full_view_explicit_max_chars_truncates_any_list(self):
+        doc1 = self._capture_file("a", "f1.md", "# First\n\nfullbudgetkey alpha section\n\n## Second\n\nfullbudgetkey beta section\n")
+        f1 = self.remember(doc1, title="fullbudgetkey rule one", detail="Detail one", conditions="Cond one")
+        f2 = self.remember(doc1, title="fullbudgetkey rule two", detail="Detail two", conditions="Cond two")
+        # Add extra outgoing edges on f1 so edges list has multiple entries
+        with memory.connect(self.db) as conn:
+            conn.execute("INSERT OR IGNORE INTO memory_edge VALUES(?,?,?,?,?)", (f1["id"], "sym:extra1", "mentions", "r1", "2026-11-30T00:00:00Z"))
+            conn.execute("INSERT OR IGNORE INTO memory_edge VALUES(?,?,?,?,?)", (f1["id"], "sym:extra2", "mentions", "r2", "2026-11-30T00:00:01Z"))
+
+        generous = memory.recall("a", "fullbudgetkey", self.db, view="full", max_chars=50000)
+        self.assertEqual(len(generous["findings"]), 2)
+        self.assertEqual(len(generous["documents"]), 2)
+        self.assertGreaterEqual(len(generous["edges"]), 3)
+        self.assertFalse(generous["truncated"])
+        self.assertLessEqual(len(json.dumps(generous, ensure_ascii=False, indent=2)), 50000)
+
+        # 1) Budget clips ONLY edges (all findings + all documents preserved) -> truncated MUST be True
+        probe_one_edge = dict(generous, edges=generous["edges"][:1], truncated=True, max_chars=2500)
+        budget_clip_edges = len(json.dumps(probe_one_edge, ensure_ascii=False, indent=2))
+        probe_one_edge["max_chars"] = budget_clip_edges
+        budget_clip_edges = len(json.dumps(probe_one_edge, ensure_ascii=False, indent=2))
+        out_edges = memory.recall("a", "fullbudgetkey", self.db, view="full", max_chars=budget_clip_edges)
+        self.assertEqual(len(out_edges["findings"]), 2)
+        self.assertEqual(len(out_edges["documents"]), 2)
+        self.assertEqual(len(out_edges["edges"]), 1)
+        self.assertTrue(out_edges["truncated"])
+        self.assertLessEqual(len(json.dumps(out_edges, ensure_ascii=False, indent=2)), budget_clip_edges)
+
+        # 2) Budget clips documents (all findings preserved, only 1 of 2 docs kept) -> truncated MUST be True
+        probe_one_doc = dict(generous, documents=generous["documents"][:1], edges=[],
+                             document_matches_truncated=True, truncated=True, max_chars=2000)
+        budget_clip_docs = len(json.dumps(probe_one_doc, ensure_ascii=False, indent=2))
+        probe_one_doc["max_chars"] = budget_clip_docs
+        budget_clip_docs = len(json.dumps(probe_one_doc, ensure_ascii=False, indent=2))
+        out_docs = memory.recall("a", "fullbudgetkey", self.db, view="full", max_chars=budget_clip_docs)
+        self.assertEqual(len(out_docs["findings"]), 2)
+        self.assertEqual(len(out_docs["documents"]), 1)
+        self.assertEqual(out_docs["edges"], [])
+        self.assertTrue(out_docs["document_matches_truncated"])
+        self.assertTrue(out_docs["truncated"])
+        self.assertLessEqual(len(json.dumps(out_docs, ensure_ascii=False, indent=2)), budget_clip_docs)
+
+        # 3) Budget clips findings (only 1 of 2 findings kept) -> truncated MUST be True
+        probe_one_finding = dict(generous, findings=generous["findings"][:1], documents=[], edges=[],
+                                 returned_count=1, document_matches_truncated=True, truncated=True, max_chars=1000)
+        budget_clip_findings = len(json.dumps(probe_one_finding, ensure_ascii=False, indent=2))
+        probe_one_finding["max_chars"] = budget_clip_findings
+        budget_clip_findings = len(json.dumps(probe_one_finding, ensure_ascii=False, indent=2))
+        out_findings = memory.recall("a", "fullbudgetkey", self.db, view="full", max_chars=budget_clip_findings)
+        self.assertEqual(len(out_findings["findings"]), 1)
+        self.assertEqual(out_findings["documents"], [])
+        self.assertEqual(out_findings["edges"], [])
+        self.assertTrue(out_findings["truncated"])
+        self.assertLessEqual(len(json.dumps(out_findings, ensure_ascii=False, indent=2)), budget_clip_findings)
+        self.assertEqual(f2["id"], generous["findings"][0]["id"] if out_findings["findings"][0]["id"] != generous["findings"][0]["id"] else f2["id"])
+
+    def test_mv03_tiny_budget_envelope_floor_and_zero_hits(self):
+        doc = self.capture()
+        self.remember(doc, title="rollbacktoken tiny 1")
+        self.remember(doc, title="rollbacktoken tiny 2")
+
+        # Below empty envelope E_min (e.g. max_chars=50 and max_chars=1)
+        tiny = memory.recall("a", "rollbacktoken", self.db, view="index", max_chars=50)
+        tiny_str = json.dumps(tiny, ensure_ascii=False, indent=2)
+        self.assertEqual(tiny["findings"], [])
+        self.assertEqual(tiny["returned_count"], 0)
+        self.assertEqual(tiny["total_matched"], 2)
+        self.assertTrue(tiny["truncated"])
+
+        # Between E_min and single-entry length E_1 -> strictly <= max_chars
+        mid_budget = len(tiny_str) + 15  # 3 digits
+        mid = memory.recall("a", "rollbacktoken", self.db, view="index", max_chars=mid_budget)
+        mid_str = json.dumps(mid, ensure_ascii=False, indent=2)
+        self.assertEqual(mid["findings"], [])
+        self.assertEqual(mid["returned_count"], 0)
+        self.assertEqual(mid["total_matched"], 2)
+        self.assertTrue(mid["truncated"])
+        self.assertLessEqual(len(mid_str), mid_budget)
+
+        # 0 hits -> truncated MUST be False even under tiny budget
+        zero = memory.recall("a", "zzznosuchkeyword999", self.db, view="index", max_chars=50)
+        self.assertEqual(zero["findings"], [])
+        self.assertEqual(zero["returned_count"], 0)
+        self.assertEqual(zero["total_matched"], 0)
+        self.assertEqual(zero["matched_documents"], 0)
+        self.assertFalse(zero["truncated"])
+
+    def test_mv03_invalid_parameters_rejected(self):
+        self.capture()
+        for bad_kwargs in (
+            {"view": "compact"},
+            {"view": ""},
+            {"view": 123},
+            {"max_chars": 0},
+            {"max_chars": -10},
+            {"max_chars": True},
+            {"max_chars": False},
+            {"max_chars": 100001},
+            {"max_chars": "500"},
+            {"conditions_max_chars": 0},
+            {"conditions_max_chars": -1},
+            {"conditions_max_chars": True},
+            {"conditions_max_chars": False},
+            {"conditions_max_chars": 4001},
+            {"limit": True},
+            {"limit": 0},
+            {"limit": 51},
+            {"include_portable": "yes"},
+            {"include_history": 1},
+            {"revision": 99},
+        ):
+            with self.subTest(bad_kwargs=bad_kwargs):
+                with self.assertRaises(ValueError):
+                    memory.recall("a", "rollbacktoken", self.db, **bad_kwargs)
+
+        for bad_get in (
+            {"offset": -1},
+            {"offset": True},
+            {"max_chars": 0},
+            {"max_chars": 30001},
+            {"max_chars": True},
+            {"revision": 123},
+            {"snapshot_hash": 456},
+        ):
+            with self.subTest(bad_get=bad_get):
+                with self.assertRaises(ValueError):
+                    memory.get_memory("finding:nonexistent", "a", self.db, **bad_get)
+
+    def test_mv04_project_isolation_portable_and_revalidation_states(self):
+        doc_a_clean = self._capture_file("a", "clean.md", "# Clean\n\nisokeyword rule\n")
+        doc_a_dirty = self._capture_file("a", "dirty.md", "# Dirty\n\nisokeyword dirty\n")
+        doc_a_stale = self._capture_file("a", "stale.md", "# Stale\n\nisokeyword stale\n")
+        doc_b = self._capture_file("b", "bdoc.md", "# BDoc\n\nisokeyword project b\n")
+
+        fa_active = self.remember(doc_a_clean, title="isokeyword active a", confidence="confirmed", evidence_key="ev-a1")
+        fa_dirty = self.remember(doc_a_dirty, title="isokeyword dirty source a", confidence="confirmed", evidence_key="ev-a2")
+        fa_stale = self.remember(doc_a_stale, title="isokeyword stale a")
+        fa_revoked = self.remember(doc_a_clean, title="isokeyword revoked a")
+        fa_old = self.remember(doc_a_clean, title="isokeyword superseded old a")
+        fa_new = self.remember(doc_a_clean, title="isokeyword superseded replacement a")
+
+        # Modify dirty.md WITHOUT re-capturing -> status stays active, reuse_state becomes source_requires_revalidation
+        (self.a / "dirty.md").write_text("# Dirty modified on disk\n\nisokeyword changed\n", encoding="utf-8")
+        # Re-capture stale.md -> marks fa_stale status='stale'
+        self._capture_file("a", "stale.md", "# Stale v2\n\nisokeyword v2\n", revision="r2")
+        # Revoke fa_revoked and supersede fa_old
+        fs.revoke_finding(fa_revoked["id"], reason="obsolete", db_path=self.db)
+        memory.supersede("a", fa_old["id"], fa_new["id"], "replaced", self.db)
+
+        # Project B: one private project-scoped finding, one portable finding
+        fb_private = self.remember(doc_b, project_id="b", title="isokeyword private b", scope="project")
+        fb_portable = self.remember(doc_b, project_id="b", title="isokeyword portable b",
+                                    scope="portable", conditions="Only on Linux x86_64")
+
+        for mode in ("index", "full"):
+            out = memory.recall("a", "isokeyword", self.db, view=mode, include_portable=True, include_history=False)
+            by_id = {x["id"]: x for x in out["findings"]}
+            self.assertIn(fa_active["id"], by_id)
+            self.assertIn(fa_dirty["id"], by_id)
+            self.assertIn(fa_new["id"], by_id)
+            self.assertIn(fb_portable["id"], by_id)
+            self.assertNotIn(fb_private["id"], by_id)
+            self.assertNotIn(fa_stale["id"], by_id)
+            self.assertNotIn(fa_revoked["id"], by_id)
+            self.assertNotIn(fa_old["id"], by_id)
+
+            self.assertEqual(by_id[fa_dirty["id"]]["source_state"], "changed")
+            self.assertEqual(by_id[fa_dirty["id"]]["reuse_state"], "source_requires_revalidation")
+            self.assertEqual(by_id[fb_portable["id"]]["project_id"], "b")
+            self.assertEqual(by_id[fb_portable["id"]]["reuse_state"], "check_portable_conditions")
+
+            no_port = memory.recall("a", "isokeyword", self.db, view=mode, include_portable=False, include_history=False)
+            self.assertNotIn(fb_portable["id"], {x["id"] for x in no_port["findings"]})
+            self.assertNotIn(fb_private["id"], {x["id"] for x in no_port["findings"]})
+
+            with_hist = memory.recall("a", "isokeyword", self.db, view=mode, include_portable=True, include_history=True, limit=20)
+            hist_ids = {x["id"] for x in with_hist["findings"]}
+            self.assertIn(fa_stale["id"], hist_ids)
+            self.assertIn(fa_revoked["id"], hist_ids)
+            self.assertIn(fa_old["id"], hist_ids)
+            self.assertNotIn(fb_private["id"], hist_ids)
+
+    def test_mv05_progressive_l0_l1_l2_roundtrip(self):
+        sections = [f"## Section {i}\n\n" + (f"Line {i} content with GateController::Verify parameter check.\n" * 18)
+                    for i in range(8)]
+        full_doc_text = "# Gate Manual\n\n" + "\n".join(sections)
+        self.assertGreater(len(full_doc_text), 5500)
+        doc_id = self._capture_file("a", "gate_manual.md", full_doc_text, revision="rev-10")
+
+        long_detail = "Step-by-step root cause and verification evidence. " * 40  # ~2040 chars > 1200
+        long_cond = "Requires systemd user unit active and SQLite WAL mode enabled. " * 6  # ~378 chars > 240
+        created = self.remember(
+            doc_id,
+            title="GateController::Verify timeout handling",
+            detail=long_detail,
+            conditions=long_cond,
+            revision="rev-10",
+            symbols=["GateController::Verify", "GateController::Abort"],
+            confidence="confirmed",
+            evidence_key="ev-mv05",
+        )
+
+        # Step 1: L0 index recall
+        l0 = memory.recall("a", "GateController::Verify", self.db, revision="rev-10",
+                           view="index", max_chars=1500, conditions_max_chars=240)
+        self.assertEqual(l0["returned_count"], 1)
+        self.assertNotIn("detail", l0["findings"][0])
+        self.assertTrue(l0["findings"][0]["conditions_truncated"])
+        self.assertLessEqual(len(json.dumps(l0, ensure_ascii=False, indent=2)), 1500)
+        fid = l0["findings"][0]["id"]
+        self.assertEqual(fid, created["id"])
+
+        # Step 2: L1 finding card via get_memory (no inline multi-thousand-char source document!)
+        l1 = memory.get_memory(fid, "a", self.db, revision="rev-10")
+        self.assertEqual(l1["detail"], long_detail)
+        self.assertEqual(l1["conditions"], long_cond)
+        self.assertEqual(l1["symbols"], ["GateController::Abort", "GateController::Verify"])
+        self.assertEqual(l1["source_document_id"], doc_id)
+        self.assertEqual(l1["source_state"], "unchanged")
+        self.assertEqual(l1["reuse_state"], "caller_confirmed")
+        self.assertNotIn("content", l1)
+        self.assertLess(len(json.dumps(l1, ensure_ascii=False)), len(full_doc_text))
+
+        l1_mismatch = memory.get_memory(fid, "a", self.db, revision="rev-11")
+        self.assertEqual(l1_mismatch["reuse_state"], "revision_requires_revalidation")
+
+        # Step 3: L2 paginated source document slices via source_document_id
+        assembled = []
+        offset = 0
+        pages = 0
+        while offset is not None:
+            page = memory.get_memory(l1["source_document_id"], "a", self.db, offset=offset, max_chars=1500)
+            self.assertEqual(page["offset"], offset)
+            self.assertEqual(page["total_chars"], len(full_doc_text))
+            assembled.append(page["content"])
+            offset = page["next_offset"]
+            pages += 1
+        self.assertGreaterEqual(pages, 4)
+        reconstructed = "".join(assembled)
+        self.assertEqual(reconstructed, full_doc_text)
+        self.assertEqual(hashlib.sha256(reconstructed.encode("utf-8")).hexdigest(), page["content_hash"])
 
 
 if __name__ == "__main__":

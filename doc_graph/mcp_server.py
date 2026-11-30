@@ -538,28 +538,45 @@ def memory_store(action: str, project_id: str, root: str = "", path: str = "",
 @_telemetry("memory_recall")
 def memory_recall(project_id: str, keyword: str, revision: str = "",
                   include_portable: bool = True, include_history: bool = False,
-                  limit: int = 10) -> str:
+                  limit: int = 10, view: str = "full",
+                  max_chars: int | None = None,
+                  conditions_max_chars: int = 240) -> str:
     """遇到相似问题先查历史结论和文档全文，按项目+通用经验召回，返回证据/适用条件/替代关系。
 
     project_id 从 memory_store(action=status) 找与当前工作目录对应的注册项目，不能猜用 adc4。
     keyword 用主题/症状/符号，可附同义词；revision 写当前真实基线（不知道则留空）。
+    view="full"（默认）返回结论、文档切片和关联边；view="index" 返回 L0 检索索引（剥离长 detail/文档切片/边，
+      受 max_chars 总字符预算限制，缺省 4000），并附带同 project_id 匹配文档篇数 matched_documents：
+      当 findings 未命中但 matched_documents > 0 时，可转调 view="full" 查阅匹配的文档切片。
     默认不返回其他项目的专用事实和已撤销/被替代结论；include_history 用于追溯。
     返回 source_state/reuse_state，变更或版本不符时须重新验证，不可直接沿用。
     无命中不证明从未发生；可改写查询或检查文档是否已 capture。
     """
-    return json.dumps(memory.recall(project_id, keyword, os.environ.get("DOC_GRAPH_DB", DEFAULT_DB),
-                                    revision, include_portable, include_history, limit),
-                      ensure_ascii=False, indent=2)
+    return json.dumps(
+        memory.recall(
+            project_id, keyword, os.environ.get("DOC_GRAPH_DB", DEFAULT_DB),
+            revision, include_portable, include_history, limit,
+            view, max_chars, conditions_max_chars,
+        ),
+        ensure_ascii=False, indent=2,
+    )
 
 
 @mcp.tool()
 @_telemetry("memory_get")
-def memory_get(project_id: str, memory_id: str, offset: int = 0, max_chars: int = 12000, snapshot_hash: str = "") -> str:
+def memory_get(project_id: str, memory_id: str, offset: int = 0, max_chars: int = 12000,
+               snapshot_hash: str = "", revision: str = "") -> str:
     """按 memory_recall 返回的 document/finding ID 分页读取保存的完整原文与证据边。
-    返回 total_chars/next_offset 和结论 history；传 snapshot_hash 可读改写前结论，不冒充当前事实。
+    读 finding 返回 L1 结论卡（含完整 detail、conditions、symbols、source_document_id、source_state/reuse_state，不内联源文档全文）；
+    读 memory-doc 返回 L2 源文档分页切片。返回 total_chars/next_offset 和结论 history；传 snapshot_hash 可读改写前结论，不冒充当前事实。
     """
-    return json.dumps(memory.get_memory(memory_id, project_id, os.environ.get("DOC_GRAPH_DB", DEFAULT_DB),
-                                        offset, max_chars, snapshot_hash), ensure_ascii=False, indent=2)
+    return json.dumps(
+        memory.get_memory(
+            memory_id, project_id, os.environ.get("DOC_GRAPH_DB", DEFAULT_DB),
+            offset, max_chars, snapshot_hash, revision,
+        ),
+        ensure_ascii=False, indent=2,
+    )
 
 
 if __name__ == "__main__":
