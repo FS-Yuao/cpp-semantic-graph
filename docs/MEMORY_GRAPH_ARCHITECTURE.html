@@ -2051,15 +2051,15 @@ Expecting `+Ze.join(", ")+", got '"+(this.terminals_[Ne]||Ne)+"'":Dt="Parse erro
   }
 `;function lYe(i,a,u=!1){var R,B,j;const d=i;let p="default";(((R=d==null?void 0:d.classes)==null?void 0:R.length)||0)>0&&(p=((d==null?void 0:d.classes)||[]).join(" ")),p=p+" flowchart-label";let v=0,b="",y;switch(d.type){case"round":v=5,b="rect";break;case"composite":v=0,b="composite",y=0;break;case"square":b="rect";break;case"diamond":b="question";break;case"hexagon":b="hexagon";break;case"block_arrow":b="block_arrow";break;case"odd":b="rect_left_inv_arrow";break;case"lean_right":b="lean_right";break;case"lean_left":b="lean_left";break;case"trapezoid":b="trapezoid";break;case"inv_trapezoid":b="inv_trapezoid";break;case"rect_left_inv_arrow":b="rect_left_inv_arrow";break;case"circle":b="circle";break;case"ellipse":b="ellipse";break;case"stadium":b="stadium";break;case"subroutine":b="subroutine";break;case"cylinder":b="cylinder";break;case"group":b="rect";break;case"doublecircle":b="doublecircle";break;default:b="rect"}const E=gm((d==null?void 0:d.styles)||[]),_=d.label,A=d.size||{width:0,height:0,x:0,y:0};return{labelStyle:E.labelStyle,shape:b,labelText:_,rx:v,ry:v,class:p,style:E.style,id:d.id,directions:d.directions,width:A.width,height:A.height,x:A.x,y:A.y,positioned:u,intersect:void 0,type:d.type,padding:y??(((j=(B=mh())==null?void 0:B.block)==null?void 0:j.padding)||0)}}async function Hcn(i,a,u){const d=lYe(a,u,!1);if(d.type==="group")return;const p=await pJ(i,d),v=p.node().getBBox(),b=u.getBlock(d.id);b.size={width:v.width,height:v.height,x:0,y:0,node:p},u.setBlock(b),p.remove()}async function Ucn(i,a,u){const d=lYe(a,u,!0);u.getBlock(d.id).type!=="space"&&(await pJ(i,d),a.intersect=d==null?void 0:d.intersect,ive(d))}async function Dwe(i,a,u,d){for(const p of a)await d(i,p,u),p.children&&await Dwe(i,p.children,u,d)}async function Vcn(i,a,u){await Dwe(i,a,u,Hcn)}async function Gcn(i,a,u){await Dwe(i,a,u,Ucn)}async function Kcn(i,a,u,d,p){const v=new R0({multigraph:!0,compound:!0});v.setGraph({rankdir:"TB",nodesep:10,ranksep:10,marginx:8,marginy:8});for(const b of u)b.size&&v.setNode(b.id,{width:b.size.width,height:b.size.height,intersect:b.intersect});for(const b of a)if(b.start&&b.end){const y=d.getBlock(b.start),E=d.getBlock(b.end);if(y!=null&&y.size&&(E!=null&&E.size)){const _=y.size,A=E.size,P=[{x:_.x,y:_.y},{x:_.x+(A.x-_.x)/2,y:_.y+(A.y-_.y)/2},{x:A.x,y:A.y}];await cGe(i,{v:b.start,w:b.end,name:b.id},{...b,arrowTypeEnd:b.arrowTypeEnd,arrowTypeStart:b.arrowTypeStart,points:P,classes:"edge-thickness-normal edge-pattern-solid flowchart-link LS-a1 LE-b1"},void 0,"block",v,p),b.label&&(await sve(i,{...b,label:b.label,labelStyle:"stroke: #333; stroke-width: 1.5px;fill:none;",arrowTypeEnd:b.arrowTypeEnd,arrowTypeStart:b.arrowTypeStart,points:P,classes:"edge-thickness-normal edge-pattern-solid flowchart-link LS-a1 LE-b1"}),await aGe({...b,x:P[1].x,y:P[1].y},{originalPath:P}))}}}const Jf=((gYe=(dYe=qt())==null?void 0:dYe.block)==null?void 0:gYe.padding)||8;function Wcn(i,a){if(i===0||!Number.isInteger(i))throw new Error("Columns must be an integer !== 0.");if(a<0||!Number.isInteger(a))throw new Error("Position must be a non-negative integer."+a);if(i<0)return{px:a,py:0};if(i===1)return{px:0,py:a};const u=a%i,d=Math.floor(a/i);return{px:u,py:d}}const Ycn=i=>{let a=0,u=0;for(const d of i.children){const{width:p,height:v,x:b,y}=d.size||{width:0,height:0,x:0,y:0};Xe.debug("getMaxChildSize abc95 child:",d.id,"width:",p,"height:",v,"x:",b,"y:",y,d.type),d.type!=="space"&&(p>a&&(a=p/(i.widthInColumns||1)),v>u&&(u=v))}return{width:a,height:u}};function Iwe(i,a,u=0,d=0){var b,y,E,_,A,P,R,B,j,W,ee;Xe.debug("setBlockSizes abc95 (start)",i.id,(b=i==null?void 0:i.size)==null?void 0:b.x,"block width =",i==null?void 0:i.size,"sieblingWidth",u),(y=i==null?void 0:i.size)!=null&&y.width||(i.size={width:u,height:d,x:0,y:0});let p=0,v=0;if(((E=i.children)==null?void 0:E.length)>0){for(const de of i.children)Iwe(de,a);const ie=Ycn(i);p=ie.width,v=ie.height,Xe.debug("setBlockSizes abc95 maxWidth of",i.id,":s children is ",p,v);for(const de of i.children)de.size&&(Xe.debug(`abc95 Setting size of children of ${i.id} id=${de.id} ${p} ${v} ${de.size}`),de.size.width=p*(de.widthInColumns||1)+Jf*((de.widthInColumns||1)-1),de.size.height=v,de.size.x=0,de.size.y=0,Xe.debug(`abc95 updating size of ${i.id} children child:${de.id} maxWidth:${p} maxHeight:${v}`));for(const de of i.children)Iwe(de,a,p,v);const oe=i.columns||-1;let be=0;for(const de of i.children)be+=de.widthInColumns||1;let ge=i.children.length;oe>0&&oe<be&&(ge=oe),i.widthInColumns;const ae=Math.ceil(be/ge);let ne=ge*(p+Jf)+Jf,se=ae*(v+Jf)+Jf;if(ne<u){Xe.debug(`Detected to small siebling: abc95 ${i.id} sieblingWidth ${u} sieblingHeight ${d} width ${ne}`),ne=u,se=d;const de=(u-ge*Jf-Jf)/ge,X=(d-ae*Jf-Jf)/ae;Xe.debug("Size indata abc88",i.id,"childWidth",de,"maxWidth",p),Xe.debug("Size indata abc88",i.id,"childHeight",X,"maxHeight",v),Xe.debug("Size indata abc88 xSize",ge,"padding",Jf);for(const pe of i.children)pe.size&&(pe.size.width=de,pe.size.height=X,pe.size.x=0,pe.size.y=0)}if(Xe.debug(`abc95 (finale calc) ${i.id} xSize ${ge} ySize ${ae} columns ${oe}${i.children.length} width=${Math.max(ne,((_=i.size)==null?void 0:_.width)||0)}`),ne<(((A=i==null?void 0:i.size)==null?void 0:A.width)||0)){ne=((P=i==null?void 0:i.size)==null?void 0:P.width)||0;const de=oe>0?Math.min(i.children.length,oe):i.children.length;if(de>0){const X=(ne-de*Jf-Jf)/de;Xe.debug("abc95 (growing to fit) width",i.id,ne,(R=i.size)==null?void 0:R.width,X);for(const pe of i.children)pe.size&&(pe.size.width=X)}}i.size={width:ne,height:se,x:0,y:0}}Xe.debug("setBlockSizes abc94 (done)",i.id,(B=i==null?void 0:i.size)==null?void 0:B.x,(j=i==null?void 0:i.size)==null?void 0:j.width,(W=i==null?void 0:i.size)==null?void 0:W.y,(ee=i==null?void 0:i.size)==null?void 0:ee.height)}function hYe(i,a){var d,p,v,b,y,E,_,A,P,R,B,j,W,ee,ie,oe,be;Xe.debug(`abc85 layout blocks (=>layoutBlocks) ${i.id} x: ${(d=i==null?void 0:i.size)==null?void 0:d.x} y: ${(p=i==null?void 0:i.size)==null?void 0:p.y} width: ${(v=i==null?void 0:i.size)==null?void 0:v.width}`);const u=i.columns||-1;if(Xe.debug("layoutBlocks columns abc95",i.id,"=>",u,i),i.children&&i.children.length>0){const ge=((y=(b=i==null?void 0:i.children[0])==null?void 0:b.size)==null?void 0:y.width)||0,ae=i.children.length*ge+(i.children.length-1)*Jf;Xe.debug("widthOfChildren 88",ae,"posX");let ne=0;Xe.debug("abc91 block?.size?.x",i.id,(E=i==null?void 0:i.size)==null?void 0:E.x);let se=(_=i==null?void 0:i.size)!=null&&_.x?((A=i==null?void 0:i.size)==null?void 0:A.x)+(-((P=i==null?void 0:i.size)==null?void 0:P.width)/2||0):-Jf,de=0;for(const X of i.children){const pe=i;if(!X.size)continue;const{width:G,height:xe}=X.size,{px:U,py:Be}=Wcn(u,ne);if(Be!=de&&(de=Be,se=(R=i==null?void 0:i.size)!=null&&R.x?((B=i==null?void 0:i.size)==null?void 0:B.x)+(-((j=i==null?void 0:i.size)==null?void 0:j.width)/2||0):-Jf,Xe.debug("New row in layout for block",i.id," and child ",X.id,de)),Xe.debug(`abc89 layout blocks (child) id: ${X.id} Pos: ${ne} (px, py) ${U},${Be} (${(W=pe==null?void 0:pe.size)==null?void 0:W.x},${(ee=pe==null?void 0:pe.size)==null?void 0:ee.y}) parent: ${pe.id} width: ${G}${Jf}`),pe.size){const Pe=G/2;X.size.x=se+Jf+Pe,Xe.debug(`abc91 layout blocks (calc) px, pyid:${X.id} startingPos=X${se} new startingPosX${X.size.x} ${Pe} padding=${Jf} width=${G} halfWidth=${Pe} => x:${X.size.x} y:${X.size.y} ${X.widthInColumns} (width * (child?.w || 1)) / 2 ${G*((X==null?void 0:X.widthInColumns)||1)/2}`),se=X.size.x+Pe,X.size.y=pe.size.y-pe.size.height/2+Be*(xe+Jf)+xe/2+Jf,Xe.debug(`abc88 layout blocks (calc) px, pyid:${X.id}startingPosX${se}${Jf}${Pe}=>x:${X.size.x}y:${X.size.y}${X.widthInColumns}(width * (child?.w || 1)) / 2${G*((X==null?void 0:X.widthInColumns)||1)/2}`)}X.children&&hYe(X),ne+=(X==null?void 0:X.widthInColumns)||1,Xe.debug("abc88 columnsPos",X,ne)}}Xe.debug(`layout blocks (<==layoutBlocks) ${i.id} x: ${(ie=i==null?void 0:i.size)==null?void 0:ie.x} y: ${(oe=i==null?void 0:i.size)==null?void 0:oe.y} width: ${(be=i==null?void 0:i.size)==null?void 0:be.width}`)}function fYe(i,{minX:a,minY:u,maxX:d,maxY:p}={minX:0,minY:0,maxX:0,maxY:0}){if(i.size&&i.id!=="root"){const{x:v,y:b,width:y,height:E}=i.size;v-y/2<a&&(a=v-y/2),b-E/2<u&&(u=b-E/2),v+y/2>d&&(d=v+y/2),b+E/2>p&&(p=b+E/2)}if(i.children)for(const v of i.children)({minX:a,minY:u,maxX:d,maxY:p}=fYe(v,{minX:a,minY:u,maxX:d,maxY:p}));return{minX:a,minY:u,maxX:d,maxY:p}}function Xcn(i){const a=i.getBlock("root");if(!a)return;Iwe(a,i,0,0),hYe(a),Xe.debug("getBlocks",JSON.stringify(a,null,2));const{minX:u,minY:d,maxX:p,maxY:v}=fYe(a),b=v-d,y=p-u;return{x:u,y:d,width:y,height:b}}const Qcn=Object.freeze(Object.defineProperty({__proto__:null,diagram:{parser:Mcn,db:zcn,renderer:{draw:async function(i,a,u,d){const{securityLevel:p,block:v}=mh(),b=d.db;let y;p==="sandbox"&&(y=Dr("#i"+a));const E=Dr(p==="sandbox"?y.nodes()[0].contentDocument.body:"body"),_=p==="sandbox"?E.select(`[id="${a}"]`):Dr(`[id="${a}"]`);Ume(_,["point","circle","cross"],d.type,a);const P=b.getBlocks(),R=b.getBlocksFlat(),B=b.getEdges(),j=_.insert("g").attr("class","block");await Vcn(j,P,b);const W=Xcn(b);if(await Gcn(j,P,b),await Kcn(j,B,R,b,a),W){const ee=W,ie=Math.max(1,Math.round(.125*(ee.width/ee.height))),oe=ee.height+ie+10,be=ee.width+10,{useMaxWidth:ge}=v;Fg(_,oe,be,!!ge),Xe.debug("Here Bounds",W,ee),_.attr("viewBox",`${ee.x-5} ${ee.y-5} ${ee.width+10} ${ee.height+10}`)}PF(sRe)},getClasses:function(i,a){return a.db.getClasses()}},styles:qcn}},Symbol.toStringTag,{value:"Module"}));return bm});
 
-mermaid.initialize({ startOnLoad: true, theme: "default", securityLevel: "loose", flowchart: { useMaxWidth: true }, sequence: { useMaxWidth: true }, state: { useMaxWidth: true }, class: { useMaxWidth: true }, themeVariables: { fontSize: "16px" } });
+mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "strict", flowchart: { useMaxWidth: true }, sequence: { useMaxWidth: true }, state: { useMaxWidth: true }, class: { useMaxWidth: true }, themeVariables: { fontSize: "16px" } });
 </script>
 </head>
 <body>
 <h1 id="doc-graph-cppsg">记忆图谱架构设计（doc-graph + cppsg）</h1>
 <blockquote>
-<p>版本：V1.0 ｜ 日期：2026-10-23 ｜ 状态：初稿
+<p>版本：V2.0 ｜ 日期：2026-12-01 ｜ 状态：现行基线（对应提交 <code>b4b636f</code>）
 工程仓库：FS-Yuao/cpp-semantic-graph
-定位：记忆图谱子系统的架构设计——组件、数据模型、检索管线、写入管线、生命周期、接口与运维。harness 全景见 <a href="QBuddy_HARNESS_GUIDE.md">QBuddy_HARNESS_GUIDE.md</a>；优化决策依据见 <a href="HARNESS_OPTIMIZATION_HLD.md">HARNESS_OPTIMIZATION_HLD.md</a>。</p>
+定位：共享记忆图谱子系统的现行技术架构——组件、数据模型、检索与预算管线、写入与治理管线、生命周期、接口与运维。</p>
 </blockquote>
 <h2 id="_1">变更履历</h2>
 <table>
@@ -2068,21 +2068,27 @@ mermaid.initialize({ startOnLoad: true, theme: "default", securityLevel: "loose"
 <th>版本</th>
 <th>日期</th>
 <th>修订内容</th>
-<th>作者</th>
+<th>依据</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>V1.0</td>
 <td>2026-10-23</td>
-<td>初版：从 HARNESS_OPTIMIZATION_HLD V1.x 的记忆子系统章节独立扩展成册，补架构图/检索管线图/生命周期状态图与接口表</td>
-<td>主 agent</td>
+<td>初版：从 HARNESS_OPTIMIZATION_HLD V1.x 的记忆子系统章节独立扩展成册，补架构图、检索管线图、生命周期状态图与接口表</td>
+<td><code>doc_graph</code> 初版与 2026-10-23 评审修复</td>
+</tr>
+<tr>
+<td>V2.0</td>
+<td>2026-12-01</td>
+<td>升级至 <code>project-memory-v1</code> 与分层预算现行架构：补齐跨项目记忆层 5 表与审计双表、单事务重建机制、L0/L1/L2 渐进披露与 <code>max_chars</code> 硬预算、<code>superseded</code> 生命周期、同库 CLI 及 2026-12-01 实测基线</td>
+<td>提交 <code>0d35fa3</code>、<code>b4b636f</code> 与 <code>memory-governance-v0.1</code> 验收基线</td>
 </tr>
 </tbody>
 </table>
 <h2 id="1">1 引言</h2>
 <h3 id="11">1.1 范围</h3>
-<p>覆盖"我们的图谱"三层含义：<strong>doc-graph</strong>（文档知识图谱，经验结论主库）、<strong>cppsg</strong>（C++ 代码语义图谱，影响面分析）、<strong>clangd LSP</strong>（全项目符号兜底）。不含 hook 注入路的纯文本记忆（PROJECT_MAP/RECENT 属 L2 注入路，见 QBuddy_HARNESS_GUIDE §3.2）。</p>
+<p>覆盖当前共享知识图谱体系的三层组件：<strong>doc-graph</strong>（文档图谱与跨项目工程记忆主库，承载 <code>project-memory-v1</code> 与历史 ADC4 文档索引）、<strong>cppsg</strong>（C++ 代码语义图谱，代码影响面与符号存在性校验）及 <strong>clangd LSP</strong>（全项目 C++ 符号兜底）。不含客户端独立会话转录或纯本地瞬时运行状态。</p>
 <h3 id="12">1.2 术语</h3>
 <table>
 <thead>
@@ -2093,62 +2099,74 @@ mermaid.initialize({ startOnLoad: true, theme: "default", securityLevel: "loose"
 </thead>
 <tbody>
 <tr>
-<td>document / knowledge 节点</td>
-<td>markdown 文档 → 文档节点；其 ## 章节 → 知识点节点（含行号定位）</td>
+<td><code>project-memory-v1</code></td>
+<td>建立在 <code>doc_graph.db</code> 内的跨项目文档快照与结论记忆层，按 <code>project_id</code> 隔离并显式区分 <code>scope="project"</code> 与 <code>scope="portable"</code></td>
 </tr>
 <tr>
-<td>finding</td>
-<td>经验结论条目：fact/constraint/decision/lesson/risk 五型，带符号锚定与证据计数</td>
+<td><code>memory_document</code> / <code>memory_chunk</code></td>
+<td>通过 <code>capture</code> 落盘的 UTF-8 文档全文快照（绑定整文件 SHA256 与 <code>revision</code>）及其按标题/80 行切分的检索切片</td>
 </tr>
 <tr>
-<td>mentions_symbol</td>
-<td>文档/结论到代码符号的桥接边</td>
+<td><code>finding</code></td>
+<td>结构化工程结论条目：<code>fact</code>/<code>constraint</code>/<code>decision</code>/<code>lesson</code>/<code>risk</code> 五型，支持符号锚定、修订历史（<code>finding_revision</code>）与去重证据（<code>finding_evidence</code>）</td>
 </tr>
 <tr>
-<td>freshness</td>
-<td>finding 时效检测：锚定符号在代码库中是否仍存在</td>
+<td><code>document</code> / <code>knowledge</code> 节点</td>
+<td>历史 ADC4 文档图谱层中由 <code>parser.py</code> 解析 Markdown 生成的文档节点与 <code>##</code> 章节知识点节点</td>
 </tr>
 <tr>
-<td>渐进披露</td>
-<td>检索默认返回目录级，判断相关后再取全量的两步查询模式</td>
+<td><code>mentions_symbol</code></td>
+<td>文档/知识点到代码符号的桥接边，连接 <code>doc-graph</code> 与 <code>cppsg</code></td>
+</tr>
+<tr>
+<td><code>source_state</code> / <code>reuse_state</code></td>
+<td>召回或读取结论时实时比对磁盘源文件 SHA256 与版本后计算的来源新鲜度与复用建议状态</td>
+</tr>
+<tr>
+<td>三级按需披露（L0 / L1 / L2）</td>
+<td>L0（<code>memory_recall(view="index")</code> 受 <code>max_chars</code> 预算控制的 11 键短索引）→ L1（<code>memory_get(finding:...)</code> 单条完整结论卡，不内联源文档全文）→ L2（<code>memory_get(memory-doc:...)</code> 分页读取原始来源切片）</td>
 </tr>
 </tbody>
 </table>
 <h2 id="2">2 总体架构</h2>
 <div class="mermaid">
 flowchart TB
-    subgraph CALLER["调用方"]
-        AGENT["主 agent / 子代理&lt;br/&gt;（LLM，检索决策在调用侧）"]
+    subgraph CALLER["调用方（多客户端共享同一知识源）"]
+        AG["Antigravity / CodeBuddy / Codex&lt;br/&gt;（检索决策在调用侧，按历史相关性触发）"]
+        CLI["memory_cli.py&lt;br/&gt;（stdin JSON 同库 CLI 兜底）"]
     end
 
-    subgraph MCP["MCP 服务层"]
-        DG["doc-graph MCP&lt;br/&gt;HTTP 单例 :8930&lt;br/&gt;systemd Restart=always"]
-        CS["cppsg MCP&lt;br/&gt;三场景工具"]
-        CL["clangd LSP&lt;br/&gt;compile_commands 全项目"]
+    subgraph MCP["MCP 与语言服务层"]
+        DG["doc-graph MCP&lt;br/&gt;HTTP 单例 127.0.0.1:8930/mcp&lt;br/&gt;systemd user unit（Restart=always）"]
+        CS["cppsg MCP&lt;br/&gt;代码符号 / 关系 / 影响面"]
+        CL["clangd LSP&lt;br/&gt;compile_commands 全项目兜底"]
     end
 
     subgraph STORE[" "]
-        DDB["doc_graph.db&lt;br/&gt;node/edge/finding 三表&lt;br/&gt;+ doc_fts + embedding"]
-        SDB["semantic_graph_full.db&lt;br/&gt;代码符号/调用边&lt;br/&gt;ap-aa/app 170 TU"]
+        DDB["doc_graph.db（WAL 模式）&lt;br/&gt;跨项目记忆层：memory_* 5 表&lt;br/&gt;在线结论层：finding* 5 表&lt;br/&gt;派生文档索引：node / edge / doc_fts"]
+        SDB["semantic_graph_full.db&lt;br/&gt;代码符号 / 调用边 / include 依赖&lt;br/&gt;ap-aa/app 业务模块"]
     end
 
-    subgraph PROD["数据生产层"]
-        REC["record_finding&lt;br/&gt;在线写入（幂等）"]
-        PAR["parser.py&lt;br/&gt;全量重建（findings 经&lt;br/&gt;export/import 保留）"]
-        CRON["cron 21:40&lt;br/&gt;cppsg 增量（base 滚动续传）"]
+    subgraph PROD["数据生产与维护层"]
+        MEM["memory_store&lt;br/&gt;register / capture / remember / supersede"]
+        REC["record_finding / doc_admin&lt;br/&gt;旧写入口与 freshness / revoke"]
+        PAR["parser.py&lt;br/&gt;单事务重建派生索引&lt;br/&gt;原地保留在线表与 inode"]
+        CRON["cppsg 增量更新&lt;br/&gt;滚动续传"]
     end
 
-    AGENT --&gt;|"渐进披露两步查询"| DG
-    AGENT --&gt;|"影响面三场景"| CS
-    CS --&gt;|"降级兜底"| CL
+    AG --&gt;|"L0/L1/L2 分层召回与写入"| DG
+    AG --&gt;|"代码影响面查询"| CS
+    CS --&gt;|"SDK/BSW 查空降级"| CL
+    CLI --&gt;|"直连同库（DOC_GRAPH_DB）"| DDB
     DG --&gt; DDB
     CS --&gt; SDB
+    MEM --&gt; DDB
+    REC --&gt; DDB
     PAR --&gt; DDB
     CRON --&gt; SDB
-    REC --&gt; DDB
     DG -.-&gt;|"mentions_symbol 桥接&lt;br/&gt;+ freshness 符号比对"| SDB
 </div>
-<p>（图中无标题的分层为存储层：两库均为 SQLite——doc_graph.db 管文档与经验结论，semantic_graph_full.db 管代码符号；"存储层（SQLite）"原标题因 ELK 穿字取舍移入本段。）</p>
+<p>（图中底部无标题框为 SQLite 持久化存储层：<code>doc_graph.db</code> 承载跨项目记忆、在线结论与派生文档索引，<code>semantic_graph_full.db</code> 承载代码语义图谱。）</p>
 <p>组件职责：</p>
 <table>
 <thead>
@@ -2160,229 +2178,292 @@ flowchart TB
 </thead>
 <tbody>
 <tr>
-<td>doc-graph MCP</td>
-<td>文档/知识点/finding 检索与写入</td>
-<td>HTTP 单例（systemd user unit），改代码后 <code>systemctl --user restart doc-graph-mcp</code> 生效</td>
+<td><code>mcp_server.py</code>（doc-graph MCP）</td>
+<td>暴露跨项目记忆工具与旧图谱工具，记录工具级遥测</td>
+<td><code>DOC_GRAPH_TRANSPORT=http</code> 单例模式，由 <code>~/.config/systemd/user/doc-graph-mcp.service</code> 托管；每次调用向 <code>doc_graph_telemetry.jsonl</code> 追加耗时与结果数</td>
 </tr>
 <tr>
-<td>cppsg MCP</td>
-<td>代码符号查询/callers-callees/影响面三视角</td>
-<td>只覆盖 ap-aa/app；SDK/BSW 符号查空时自动提示降级 clangd</td>
+<td><code>knowledge_memory.py</code></td>
+<td>跨项目项目登记、文档快照切片、结论溯源、分层召回与分页读取</td>
+<td>按 <code>project_id</code> 先过滤再截断；实时校验磁盘源文件 SHA256 计算 <code>source_state</code>/<code>reuse_state</code>；强制执行 <code>view="index"</code> 11 键投影与 <code>max_chars</code> 整条边界预算</td>
 </tr>
 <tr>
-<td>clangd LSP</td>
-<td>全项目（含 SDK/BSW）符号定义/引用</td>
-<td>降级链第二级，最后才是文本 grep</td>
+<td><code>finding_store.py</code></td>
+<td>结论主表、FTS5 词法路、可选本地向量排序增强与生命周期衰减</td>
+<td>同 <code>(project_id, title)</code> 幂等合并；修改正文留存 <code>finding_revision</code> 并重置 <code>suspected</code>；<code>confirmed</code> 须显式 <code>source + evidence_key</code>；向量路依赖本地 <code>fastembed</code>（<code>BAAI/bge-small-zh-v1.5</code>），仅在词法有命中时参与 RRF 排序增强</td>
 </tr>
 <tr>
-<td>parser.py</td>
-<td>docs 目录全量重建 node/edge/doc_fts</td>
-<td>findings 三表独立管理，重建经 export/import 防丢失；重建后五项验收自检</td>
+<td><code>memory_cli.py</code></td>
+<td>无 MCP 刷新时的同库 JSON CLI 入口</td>
+<td>从 stdin 读取单个 JSON 请求并直接调用 <code>knowledge_memory</code> 函数，支持 <code>register</code>/<code>capture</code>/<code>remember</code>/<code>recall</code>/<code>get</code>/<code>supersede</code>/<code>status</code></td>
 </tr>
 <tr>
-<td>finding_store.py</td>
-<td>finding 三表在线写入与检索</td>
-<td>同 title 幂等合并、生命周期衰减排序、freshness 三层判定</td>
+<td><code>parser.py</code> / <code>query.py</code></td>
+<td>历史 ADC4 文档索引重建与旧全图 BFS 检索</td>
+<td><code>write_sqlite</code> 在单事务内替换 <code>node</code>/<code>edge</code>/<code>doc_fts</code>，不删库、不换 inode，保留在线 <code>finding</code> 与 <code>memory_*</code> 表；失败自动回滚旧索引</td>
+</tr>
+<tr>
+<td><code>cppsg</code> MCP / <code>clangd LSP</code></td>
+<td>C++ 代码符号定义、调用链、影响面及全仓兜底</td>
+<td><code>cppsg</code> 覆盖 <code>ap-aa/app</code> 业务模块；<code>SDK</code>/<code>BSW</code> 符号查空时降级 <code>clangd</code> 与仓库级 <code>grep</code></td>
 </tr>
 </tbody>
 </table>
 <h2 id="3">3 数据模型</h2>
-<h3 id="31-doc_graphdbdoc-graph">3.1 doc_graph.db（doc-graph）</h3>
+<h3 id="31-doc_graphdbwal">3.1 <code>doc_graph.db</code>（WAL 模式单库分层存储）</h3>
+<p><code>doc_graph.db</code> 在同一 SQLite 文件中按生命周期职责划分为三组表，派生索引重建不破坏在线记忆与结论表：</p>
 <table>
 <thead>
 <tr>
-<th>表</th>
-<th>内容</th>
-<th>说明</th>
+<th>分组</th>
+<th>表名</th>
+<th>核心字段与索引</th>
+<th>职责与约束</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>node</td>
-<td>document（267）/ knowledge（1520）/ symbol（716）</td>
-<td>document：frontmatter summary 优先、正文首段兜底；knowledge：章节首段摘要（<code>stop_at_heading</code> 章节边界，空摘要章节不建节点）</td>
+<td><strong>跨项目记忆层</strong>（<code>project-memory-v1</code>）</td>
+<td><code>memory_project</code></td>
+<td><code>project_id(PK)</code>, <code>root(UNIQUE)</code>, <code>created_at</code></td>
+<td>登记稳定项目 ID 与真实绝对根目录，同一根目录禁止重复登记</td>
 </tr>
 <tr>
-<td>edge</td>
-<td>has_knowledge / relates_to / mentions_symbol</td>
-<td>manual（frontmatter 声明）与 auto（链接/反引号提取）两档置信</td>
+<td>跨项目记忆层</td>
+<td><code>memory_document</code></td>
+<td><code>id(PK)</code>, <code>project_id</code>, <code>path</code>, <code>title</code>, <code>content</code>, <code>content_hash</code>, <code>revision</code>, <code>created_at</code>, <code>current</code>, <code>status</code></td>
+<td>保存 UTF-8 文档全文快照（单份 ≤2 MiB），<code>UNIQUE(project_id,path,content_hash,revision)</code>；归档目录或 frontmatter 标为 <code>archived</code>/<code>revoked</code>/<code>superseded</code>/<code>deprecated</code> 时自动标记非活跃状态</td>
 </tr>
 <tr>
-<td>doc_fts</td>
-<td>FTS5（unicode61 + CJK 预分词）</td>
-<td>title/summary/path/tags 四列</td>
+<td>跨项目记忆层</td>
+<td><code>memory_chunk</code></td>
+<td><code>id(PK)</code>, <code>document_id</code>, <code>start_line</code>, <code>end_line</code>, <code>heading</code>, <code>content</code></td>
+<td>按 Markdown 标题边界与 80 行窗口切分的文档切片，保留原始起止行号</td>
 </tr>
 <tr>
-<td>finding</td>
-<td>五型结论：title/detail/symbols/status/confidence/evidence_count/last_confirmed</td>
-<td>符号锚定 100%（finding_symbol 反查表）；FTS + 可选向量 embedding</td>
+<td>跨项目记忆层</td>
+<td><code>memory_fts</code></td>
+<td>FTS5（<code>chunk_id</code>, <code>title</code>, <code>heading</code>, <code>content</code>, <code>unicode61</code>）</td>
+<td>对文档标题、章节标题与切片正文建立 CJK 逐字 + 驼峰/下划线拆分全文索引</td>
 </tr>
 <tr>
-<td>finding_fts</td>
-<td>finding 全文索引</td>
-<td>词法路主力</td>
+<td>跨项目记忆层</td>
+<td><code>memory_edge</code></td>
+<td><code>src</code>, <code>dst</code>, <code>relation</code>, <code>reason</code>, <code>created_at</code>（联合主键）</td>
+<td>记录 <code>derived_from</code>、<code>previous_snapshot</code>、<code>supersedes</code> 等溯源与演进导航边</td>
+</tr>
+<tr>
+<td><strong>在线结论与审计层</strong></td>
+<td><code>finding</code></td>
+<td><code>id(PK)</code>, <code>ftype</code>, <code>title</code>, <code>detail</code>, <code>symbols</code>, <code>source</code>, <code>status</code>, <code>confidence</code>, <code>tags</code>, <code>created_at</code>, <code>updated_at</code>, <code>embedding</code>, <code>evidence_count</code>, <code>last_confirmed</code>, <code>project_id</code>, <code>scope</code>, <code>revision</code>, <code>conditions</code>, <code>source_document_id</code></td>
+<td>经验结论主表；旧库记录默认 <code>project_id='adc4'</code>、<code>scope='project'</code>；<code>scope='portable'</code> 强制要求非空 <code>conditions</code> 与 <code>source</code></td>
+</tr>
+<tr>
+<td>在线结论与审计层</td>
+<td><code>finding_symbol</code> / <code>finding_fts</code></td>
+<td>符号反查表（<code>finding_id</code>, <code>symbol_name</code>）；FTS5（<code>finding_id</code>, <code>title</code>, <code>detail</code>, <code>tags</code>）</td>
+<td>支持符号精确补召回（兼容 <code>Class::Method</code> 拆类名前缀）与词法全文检索</td>
+</tr>
+<tr>
+<td>在线结论与审计层</td>
+<td><code>finding_revision</code></td>
+<td><code>finding_id</code>, <code>snapshot_hash</code>, <code>snapshot</code>, <code>saved_at</code></td>
+<td>结论正文实质变更时自动留存修改前完整 JSON 快照，支持 <code>memory_get(snapshot_hash=...)</code> 历史回溯</td>
+</tr>
+<tr>
+<td>在线结论与审计层</td>
+<td><code>finding_evidence</code></td>
+<td><code>finding_id</code>, <code>evidence_key</code>, <code>content_hash</code>, <code>source</code>, <code>confirmed_at</code></td>
+<td>按 <code>(finding_id, evidence_key, content_hash)</code> 去重，防止同次验证重试虚增 <code>evidence_count</code></td>
+</tr>
+<tr>
+<td><strong>派生文档索引层</strong>（历史 ADC4）</td>
+<td><code>node</code> / <code>edge</code> / <code>doc_fts</code></td>
+<td><code>document</code>/<code>knowledge</code>/<code>symbol</code> 节点；<code>has_knowledge</code>/<code>relates_to</code>/<code>mentions_symbol</code> 边；FTS5 索引</td>
+<td>由 <code>parser.py</code> 全量扫描文档目录后在单事务内重建，服务旧 <code>doc_search</code>/<code>doc_graph_search_tool</code></td>
 </tr>
 </tbody>
 </table>
-<h3 id="32-semantic_graph_fulldbcppsg">3.2 semantic_graph_full.db（cppsg）</h3>
-<p>代码符号节点（class/struct/function，含 parent_class/file_path）+ calls 边 + doc_section 关联边。<strong>覆盖域=ap-aa/app 业务模块</strong>（170 TU）——SDK/BSW/工具链符号不存在是常态而非"已删除"，freshness 判定据此设计域外豁免（§6.2）。</p>
+<h3 id="32-semantic_graph_fulldbcppsg">3.2 <code>semantic_graph_full.db</code>（cppsg）</h3>
+<p>包含 <code>node</code>（<code>class</code>/<code>struct</code>/<code>function</code> 等代码符号，含 <code>parent_class</code>/<code>file_path</code>）、<code>edge</code>（<code>calls</code>、继承、关联等关系边）、<code>include_dep</code>（头文件包含依赖）、<code>parse_status</code> 与 <code>incremental_state</code>（增量解析断点）。覆盖域为 <code>ap-aa/app</code> 业务模块；<code>SDK</code>/<code>BSW</code>/工具链符号不在库中属常态，<code>freshness</code> 据此设计三层判定（§6.2）。</p>
 <h2 id="4">4 检索管线</h2>
+<h3 id="41-memory_recall-memory_get">4.1 跨项目分层记忆主路径（<code>memory_recall</code> + <code>memory_get</code>）</h3>
 <div class="mermaid">
 flowchart LR
-    KW["关键词&lt;br/&gt;（调用侧同义改写+扩展）"] --&gt; R1["路1 FTS5&lt;br/&gt;BM25 变体"]
-    KW --&gt; R2["路2 LIKE 子串&lt;br/&gt;分词 miss 兜底"]
-    KW --&gt; R3["路3 符号反查&lt;br/&gt;mentions_symbol"]
-    R1 --&gt; FUSE["RRF 融合&lt;br/&gt;score=Σ1/(60+rank)&lt;br/&gt;FTS5 全保底+单路 rank1"]
-    R2 --&gt; FUSE
-    R3 --&gt; FUSE
-    FUSE --&gt; BFS["BFS 图遍历&lt;br/&gt;depth=2&lt;br/&gt;has_knowledge/relates_to/mentions_symbol"]
-    BFS --&gt; FIND["findings 双路汇入&lt;br/&gt;关键词直查 + 符号锚定反查"]
-    FIND --&gt; MODE{"include_detail?"}
-    MODE --&gt;|"false（默认）"| COMPACT["目录级返回&lt;br/&gt;文档一句话摘要/知识点标题索引&lt;br/&gt;符号名截30/findings 精简"]
-    MODE --&gt;|"true"| FULL["全量返回&lt;br/&gt;全文摘要/符号对象&lt;br/&gt;cppsg 桥接 callers/callees"]
+    Q["memory_recall&lt;br/&gt;project_id + keyword + view + max_chars"] --&gt; VAL["参数与项目校验&lt;br/&gt;排除 bool/非正数&lt;br/&gt;校验已登记 project_id"]
+    VAL --&gt; FPATH["结论路（search_findings_with_total）&lt;br/&gt;SQL 按 project_id / portable / status 预过滤&lt;br/&gt;FTS5 词法 + 可选向量 RRF + 生命周期加成"]
+    VAL --&gt; SPATH["符号补召回（not include_history）&lt;br/&gt;get_findings_by_symbols_with_total&lt;br/&gt;去重并集计算 total_matched"]
+    FPATH --&gt; STATE["实时状态标注（_annotate_finding_state）&lt;br/&gt;磁盘 SHA256 比对 → source_state / reuse_state"]
+    SPATH --&gt; STATE
+    STATE --&gt; VSW{"view 模式?"}
+    VSW --&gt;|"index（L0，默认 max_chars=4000）"| L0["11 键短索引投影（剥离 detail/symbols/边）&lt;br/&gt;SELECT COUNT(DISTINCT d.id) → matched_documents&lt;br/&gt;按 json.dumps 长度整条边界装填"]
+    VSW --&gt;|"full（默认无上限；传 max_chars 时三列表裁剪）"| FULL["返回 findings + memory_fts 文档切片&lt;br/&gt;+ 关联 memory_edge（上限 100）"]
+    L0 --&gt;|"命中相关 finding ID"| L1["L1：memory_get(finding:...)&lt;br/&gt;完整 detail/conditions/symbols/history&lt;br/&gt;+ 动态 source_state/reuse_state（无源文档全文）"]
+    L0 --&gt;|"findings 为空且 matched_documents &gt; 0"| FULL
+    L1 --&gt;|"需核对原始上下文"| L2["L2：memory_get(memory-doc:..., offset, max_chars)&lt;br/&gt;按起止偏移分页读取原文快照"]
 </div>
-<p>设计要点：</p>
+<p>核心设计要点：</p>
+<ol>
+<li><strong>项目隔离前置</strong>：结论路与文档切片路均在 <code>LIMIT</code> 之前执行 <code>project_id</code> 过滤；其他项目的 <code>scope="project"</code> 条目在任何视图、任何 <code>include_history</code> 取值下均不可见，也不计入 <code>total_matched</code>。</li>
+<li><strong>精确预算与诚实截断</strong>：</li>
+<li><code>view="index"</code> 每条固定保留 11 键（<code>id</code>/<code>ftype</code>/<code>project_id</code>/<code>scope</code>/<code>confidence</code>/<code>status</code>/<code>title</code>/<code>conditions</code>/<code>conditions_truncated</code>/<code>reuse_state</code>/<code>source_state</code>），默认 <code>conditions_max_chars=240</code>、<code>max_chars=4000</code>。</li>
+<li>序列化长度统一以 <code>json.dumps(payload, ensure_ascii=False, indent=2)</code> 的真实字符数逐条试算，按整条边界停止追加，绝不产生半截非法 JSON；预算小于空信封长度 <code>E_min</code> 时确定性退化返回空列表最小合法信封并保留真实 <code>total_matched</code> 与 <code>truncated</code>。</li>
+<li><code>view="index"</code> 顶层返回非列表整数字段 <code>matched_documents</code>（不拉切片正文，不污染遥测 <code>_count_results</code> 列表求和）；<code>view="full"</code> 显式传入 <code>max_chars</code> 时，若 <code>findings</code>、<code>documents</code> 或 <code>edges</code> 任一列表发生裁剪，<code>truncated</code> 置为 <code>true</code>。</li>
+<li><strong>排序策略保持已验证组合</strong>：词法路（同义表扩展 + CJK 逐字及驼峰/下划线拆分）为主力；本地 <code>fastembed</code> 向量仅在词法路有命中时参与 RRF（<code>k=60</code>）排序增强，词法零命中不触发向量召回；终排叠加生命周期权重 <code>1.0 + 0.5 * _lifecycle_boost</code>。</li>
+</ol>
+<h3 id="42-adc4-doc_search-doc_graph_search_tool">4.2 历史 ADC4 全图检索路径（<code>doc_search</code> / <code>doc_graph_search_tool</code>）</h3>
+<p>面向旧 ADC4 文档语料（<code>node</code>/<code>edge</code>/<code>doc_fts</code>），采用“FTS5 全文 + LIKE 子串 + 符号反查”三路 RRF 融合定位起始文档，随后沿 <code>has_knowledge</code>/<code>relates_to</code>/<code>mentions_symbol</code> 执行 <code>depth=2</code> 的 BFS 遍历，并关联 <code>finding</code> 与 <code>cppsg</code> 代码节点；通过 <code>include_detail=false</code>（目录级）与 <code>include_detail=true</code>（全量）实现旧两步渐进披露。该路径不含 <code>project_id</code> 隔离，新项目统一使用 §4.1 的 <code>memory_*</code> 接口。</p>
+<h2 id="5">5 写入管线与治理纪律</h2>
+<div class="mermaid">
+flowchart LR
+    DOC["可维护项目文档&lt;br/&gt;优先单编号短文件&lt;br/&gt;（docs/decisions/NNNN-*.md）"] --&gt; REG["1. register&lt;br/&gt;绑定 project_id + 绝对 root"]
+    REG --&gt; CAP["2. capture&lt;br/&gt;校验路径在 root 内、UTF-8 ≤2 MiB&lt;br/&gt;算整文件 SHA256 + 切分 memory_chunk/fts&lt;br/&gt;同 path 新快照自动置旧 finding 为 stale"]
+    CAP --&gt; REM["3. remember&lt;br/&gt;必带 detail + conditions + document_id&lt;br/&gt;缺省 suspected；confirmed 须显式 evidence_key&lt;br/&gt;建立 derived_from 边与 finding_symbol"]
+    REM --&gt; EVO{"已有结论需演进/推翻?"}
+    EVO --&gt;|"同题修正"| REV["自动写入 finding_revision 快照&lt;br/&gt;正文变化重置 confidence=suspected&lt;br/&gt;evidence_count 清零，不刷新 last_confirmed"]
+    EVO --&gt;|"新结论替代旧结论"| SUP["4. supersede&lt;br/&gt;旧条 status→superseded&lt;br/&gt;写入 supersedes 边，退出默认召回"]
+</div>
+<p>治理边界（遵循 <code>决策 0002</code> 与 <code>决策 0003</code>）：</p>
 <ul>
-<li><strong>排序维持已验证组合</strong>：同义表扩展 + RRF 融合 + 生命周期衰减排序（evidence_count 加成、last_confirmed 180 天线性衰减）。cross-encoder 重排<strong>不做</strong>——bge-m3 重评 margin -0.048 三量级全败（finding:20261010-101208-bb90），且无"排错"实证；重评触发条件=排错实证 ≥3 例。</li>
-<li><strong>渐进披露</strong>（2026-10-23 落地）：默认目录级，实测同关键词 79153B→10215B（13%）；<code>include_detail=true</code> 取全量。对标 Claude 生产系统渐进披露模式。</li>
-<li><strong>检索决策在调用侧</strong>：服务端不做云 LLM 改写（MCP 调用方本身就是 LLM），同义表只覆盖高频口语对照。</li>
+<li><strong>档案与记忆分离</strong>：凭据、秘密与私有运行状态既不入 Git 也不入图谱；常规任务流水、测试计数与临时交接留在文件系统或 Git，优先提炼能改变下次判断的排障因果（<code>lesson</code>）、硬边界（<code>constraint</code>/<code>risk</code>）与工程取舍（<code>decision</code>）。</li>
+<li><strong>单编号短文件防连坐</strong>：现行 <code>capture</code> 绑定整份文件 SHA256，新增重要决定或独立经验采用单编号短文件，演进时新建编号并 <code>supersede</code>，避免向合订本末尾追加无关记录导致旧结论连坐变为 <code>stale</code>。</li>
+<li><strong>置信度与证据诚实性</strong>：未经工程验证的共识或设想标 <code>suspected</code>；<code>confirmed</code> 仅为调用方提交的验证声明（由 <code>evidence_key</code> 去重），MCP 工具本身不代替独立验证。</li>
 </ul>
-<h2 id="5">5 写入管线</h2>
-<div class="mermaid">
-flowchart LR
-    OUT["会话/分析产出&lt;br/&gt;可复用结论"] --&gt; CHK{"带行号证据?&lt;br/&gt;推测已标 suspected?"}
-    CHK --&gt;|"否"| FIX["补证据坐标后重审"]
-    CHK --&gt;|"是"| REC["record_finding_tool"]
-    REC --&gt; MERGE{"同 title 已存在?"}
-    MERGE --&gt;|"是"| UPD["幂等更新（2026-10-23 修复语义）&lt;br/&gt;空参不覆盖（detail/source/锚点保留）&lt;br/&gt;内容实质变化才 +1 计数&lt;br/&gt;显式传 symbols 才替换锚点集"]
-    MERGE --&gt;|"否"| NEW["新建&lt;br/&gt;evidence_count=1&lt;br/&gt;FTS+embedding 索引"]
-    UPD --&gt; ANCH["符号锚定&lt;br/&gt;finding_symbol 表"]
-    NEW --&gt; ANCH
-    ANCH --&gt; SIDECARS["配套沉淀&lt;br/&gt;每日记忆(锚点追加)&lt;br/&gt;constraint_index / bugs 总账&lt;br/&gt;PROJECT_MAP 目录行"]
-</div>
-<p>写入纪律：行号级证据坐标强制（日志=文件名+行号，代码=文件名+行号）；五型分类；触发靠回写五步协议与 reviewer 第四阶段核验，<strong>非自动抽取</strong>——"保证据质量、放弃覆盖率"的有意取舍。</p>
-<h2 id="6-finding">6 finding 生命周期</h2>
+<h2 id="6-finding">6 <code>finding</code> 生命周期</h2>
 <h3 id="61">6.1 状态机</h3>
 <div class="mermaid">
 stateDiagram-v2
-    [*] --&gt; active : 新建（evidence_count=1）
-    active --&gt; active : record 同 title 幂等更新（计数+1）
-    active --&gt; stale : freshness 判定全部锚定符号消失
-    stale --&gt; active : 符号回归（计数+1）/ 域外豁免矫正
-    active --&gt; revoked : 人工判定结论错误
-    stale --&gt; revoked : 人工判定结论错误
+    [*] --&gt; active : remember / record_finding 新建（缺省 suspected）
+    active --&gt; active : 同 title 幂等更新（正文变则存 finding_revision 并重置 suspected）
+    active --&gt; stale : 同路径源文档重 capture 新快照 / freshness 判锚定符号全失
+    stale --&gt; active : 同 title 绑定新快照更新 / 符号回归或域外豁免矫正
+    active --&gt; superseded : memory_store(action="supersede") 被新结论替代
+    active --&gt; revoked : doc_admin(action="revoke") 人工撤销错误结论
+    stale --&gt; revoked : doc_admin(action="revoke") 人工撤销错误结论
+    superseded --&gt; [*]
     revoked --&gt; [*]
 </div>
-<h3 id="62-freshness-2026-10-22">6.2 freshness 三层判定（2026-10-22 定稿）</h3>
-<pre><code>finding.symbols
-  → 0) 域外豁免：命中 _OUT_OF_DOMAIN_RE（TLF35584/MucRst 等 MCU 日志/芯片
-       标识，永不出现于代码库）→ 无法判定，不标 stale；历史误标恢复 active
-  → 1) cppsg 精查：三级宽松匹配（精确/Class::Method 拆分/短名 LIKE）
-  → 2) 仓库级 grep 兜底（仅当 cppsg 全查空）：检索根=adc4.0 工作区 +
-       cpp_semantic_graph + ~/.codebuddy，全名→短名两探针
-  → 全部消失才标 stale（原则：宁漏标不误标）
-</code></pre>
-<p>背景：cppsg 只覆盖 ap-aa/app，BSW（dm/DoIP 栈）、SDK、工具链脚本符号"不在 cppsg"≠"已删除"——原单层判定一次误标 14/118（12%），三层化后归零（commit 7a6ce36）。</p>
+<p>说明：默认 <code>memory_recall(include_history=False)</code> 仅召回 <code>status='active'</code>；若源文档在磁盘已修改但尚未重跑 <code>capture</code>，对应 <code>active</code> 条目仍被召回，但实时 <code>source_state</code> 为 <code>"changed"</code>（或 <code>"missing_or_unreadable"</code>）且 <code>reuse_state</code> 被强制覆盖为 <code>"source_requires_revalidation"</code>。<code>superseded</code> 与 <code>revoked</code> 禁止同标题静默复活，仅可通过 <code>include_history=True</code> 或 <code>memory_get</code> 追溯审计。</p>
+<h3 id="62-freshness-adc4">6.2 <code>freshness</code> 三层判定（仅作用于旧无快照 ADC4 结论）</h3>
+<p><code>check_freshness</code> 仅检查 <code>project_id='adc4'</code> 且无 <code>source_document_id</code> 的存量结论，采用“宁漏标不误标”三层判定：</p>
+<ol>
+<li><strong>域外豁免</strong>：非 C++ 代码符号（含 <code>.</code> 的文件名/服务名）及命中 <code>_OUT_OF_DOMAIN_RE</code> 的 MCU 芯片/日志标识跳过检测；历史误标 <code>stale</code> 自动恢复 <code>active</code>。</li>
+<li><strong>cppsg 存在性比对</strong>：在 <code>semantic_graph_full.db</code> 按精确名 → <code>Class::Method</code> 拆分 → 短名 <code>LIKE</code> 三级宽松匹配。</li>
+<li><strong>仓库级 <code>grep</code> 兜底</strong>：仅当全部锚定符号在 <code>cppsg</code> 查空时，在 <code>adc4.0</code>、<code>cpp_semantic_graph</code> 与 <code>~/.codebuddy</code> 源码根做兜底搜索，全部消失才迁为 <code>stale</code>。</li>
+</ol>
 <h3 id="63">6.3 衰减排序刹车</h3>
-<p>召回排序 = evidence_count 加成（封顶 10）+ last_confirmed 180 天线性衰减。纯检测（确认 active 不变）不刷新计数，防周期任务稀释"被证据支持"的语义。存量回填 2026-10-23 完成（119/119 非零）。</p>
-<h2 id="7-mcp">7 接口表（MCP 工具清单）</h2>
+<p><code>_lifecycle_boost</code> 取值 <code>0~1</code>：<code>0.4 * min(evidence_count, 10) / 10 + 0.6 * max(0, 1 - days_since_last_confirmed / 180)</code>。纯编辑更新时间（<code>updated_at</code>）与符号存在性检测均不刷新 <code>last_confirmed</code>，避免未验证修改稀释新鲜度排序。</p>
+<h2 id="7-mcp-cli">7 接口表（MCP 工具与同库 CLI）</h2>
 <table>
 <thead>
 <tr>
-<th>工具</th>
-<th>参数</th>
-<th>场景</th>
+<th>工具 / 入口</th>
+<th>核心参数</th>
+<th>适用场景</th>
 <th>备注</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>doc_graph_search_tool / doc_search</td>
-<td>keyword, scope, include_detail, depth, bridge_to_code</td>
-<td>全图检索（渐进披露两步）</td>
-<td>scope=findings 直查经验结论</td>
+<td><code>memory_store</code></td>
+<td><code>action</code> (<code>register</code>/<code>capture</code>/<code>remember</code>/<code>supersede</code>/<code>status</code>), <code>project_id</code>, <code>root</code>/<code>path</code>/<code>document_id</code>/<code>title</code>/<code>detail</code>/<code>conditions</code>/<code>scope</code>/<code>ftype</code>/<code>confidence</code>/<code>evidence_key</code>/<code>symbols</code>/<code>old_id</code>/<code>replacement_id</code>/<code>reason</code></td>
+<td>跨项目知识写入、状态查看与结论替代</td>
+<td><code>status</code> 为只读；其余写操作需先核对源文件与条件</td>
 </tr>
 <tr>
-<td>search_findings_tool（deprecated→doc_search）</td>
-<td>keyword/symbol/ftype/limit</td>
-<td>"之前关于 X 的结论"直查</td>
-<td></td>
+<td><code>memory_recall</code></td>
+<td><code>project_id</code>, <code>keyword</code>, <code>revision=""</code>, <code>include_portable=True</code>, <code>include_history=False</code>, <code>limit=10</code>, <strong><code>view="full"\|"index"</code></strong>, <strong><code>max_chars=None</code></strong>, <strong><code>conditions_max_chars=240</code></strong></td>
+<td>跨项目分层检索（L0 索引与完整召回）</td>
+<td><code>view="index"</code> 默认 <code>max_chars=4000</code> 并返回 <code>matched_documents</code>、<code>returned_count</code>、<code>total_matched</code>、<code>truncated</code>；无新参调用 100% 向后兼容</td>
 </tr>
 <tr>
-<td>record_finding_tool</td>
-<td>title/detail/ftype/symbols/tags/confidence</td>
-<td>沉淀结论（同 title 幂等）</td>
-<td>推测必须标 suspected</td>
+<td><code>memory_get</code></td>
+<td><code>project_id</code>, <code>memory_id</code>, <code>offset=0</code>, <code>max_chars=12000</code>, <code>snapshot_hash=""</code>, <strong><code>revision=""</code></strong></td>
+<td>L1 单条结论卡与 L2 源文档分页切片读取</td>
+<td>读 <code>finding:...</code> 不内联源文档全文，返回实时 <code>source_state</code>/<code>reuse_state</code> 与 <code>history</code>；传 <code>snapshot_hash</code> 可读历史修订</td>
 </tr>
 <tr>
-<td>check_finding_freshness_tool（deprecated→doc_admin）</td>
-<td>—</td>
-<td>时效检测（有状态，先 DB 副本预演）</td>
-<td></td>
+<td><code>memory_cli.py</code></td>
+<td>stdin 单条 JSON（<code>action</code> + 同名函数参数），<code>DOC_GRAPH_DB</code> 指定库路径</td>
+<td>未刷新 MCP Schema 或离线脚本调用同库记忆</td>
+<td><code>action="status"</code> 容忍空 <code>project_id</code>；输出格式与 MCP 逐字节一致</td>
 </tr>
 <tr>
-<td>doc_admin</td>
-<td>action=stats/list/freshness/<strong>revoke</strong></td>
-<td>图谱统计/文档清单/时效/<strong>撤销结论</strong>（2026-10-23 新增，finding_id+reason）</td>
-<td>revoke 使 active→revoked 真实可达，错误结论不再只能靠新结论对冲</td>
+<td><code>doc_search</code> / <code>doc_graph_search_tool</code>（deprecated）</td>
+<td><code>keyword</code>, <code>scope="all"\|"findings"</code>, <code>include_detail</code>, <code>depth</code>, <code>bridge_to_code</code>, <code>limit</code></td>
+<td>旧 ADC4 全图文档/知识点/符号检索</td>
+<td>无 <code>project_id</code> 隔离，不用于新项目记忆召回</td>
 </tr>
 <tr>
-<td>cpp_symbol_lookup / cpp_relationship / cpp_impact_analysis</td>
-<td>符号名</td>
-<td>代码三场景（是什么/关系/影响面）</td>
-<td>原子工具已 deprecated</td>
+<td><code>record_finding_tool</code> / <code>search_findings_tool</code>（deprecated）</td>
+<td><code>title</code>/<code>detail</code>/<code>ftype</code>/<code>symbols</code>/<code>confidence</code>/<code>project_id</code>/<code>scope</code>/<code>conditions</code>/<code>evidence_key</code></td>
+<td>旧直接写入或直查 <code>finding</code> 表</td>
+<td>新项目优先走 <code>memory_store(capture + remember)</code></td>
 </tr>
 <tr>
-<td>clangd get_definition / find_references 等</td>
-<td>符号/位置</td>
-<td>SDK/BSW 兜底</td>
-<td>降级链第二级</td>
+<td><code>doc_admin</code> / <code>list_documents</code> / <code>get_doc_stats</code> / <code>check_finding_freshness_tool</code></td>
+<td><code>action="stats"\|"list"\|"freshness"\|"revoke"</code>, <code>finding_id</code>, <code>reason</code></td>
+<td>旧图谱统计、文档清单、时效检查与人工撤销</td>
+<td><code>revoke</code> 追加审计尾注并将 <code>status</code> 置为 <code>revoked</code></td>
+</tr>
+<tr>
+<td><code>cppsg</code> MCP / <code>clangd</code> LSP</td>
+<td><code>cpp_symbol_lookup</code> / <code>cpp_relationship</code> / <code>cpp_traverse_graph</code> / <code>cpp_get_include_impact</code> 等</td>
+<td>C++ 代码符号定义、调用链与影响面分析</td>
+<td><code>cppsg</code> 查空自动降级 <code>clangd</code></td>
 </tr>
 </tbody>
 </table>
-<h2 id="8">8 运维</h2>
+<h2 id="8">8 运维与安全边界</h2>
 <table>
 <thead>
 <tr>
 <th>事项</th>
-<th>命令/机制</th>
-<th>注意</th>
+<th>命令 / 机制</th>
+<th>注意事项</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>全量重建</td>
-<td><code>python3 parser.py &lt;docs_root&gt; --db doc_graph.db</code></td>
-<td>findings 经 export/import 自动保留；重建后核对五项验收 + findings 计数</td>
+<td>服务管理</td>
+<td><code>systemctl --user status\|restart doc-graph-mcp</code></td>
+<td>单例 HTTP 服务（<code>127.0.0.1:8930/mcp</code>）；<strong>禁止使用 <code>pkill -f</code> 按路径清理</strong>（会误杀常驻守护进程）</td>
 </tr>
 <tr>
-<td>服务重启</td>
-<td><code>systemctl --user restart doc-graph-mcp</code></td>
-<td>改 doc_graph 代码后必须；勿 pkill 按路径清理（会误杀 systemd 服务）</td>
+<td>一致性热备</td>
+<td>Python <code>sqlite3.Connection.backup()</code>（源端 <code>mode=ro</code>）</td>
+<td>完整涵盖 WAL 已提交页；生产备份与验收清单存于仓库外私有目录（如 <code>~/.local/state/harness/memory-governance-v0.1/</code>），禁止提交入 Git</td>
 </tr>
 <tr>
-<td>cppsg 增量</td>
-<td>cron 21:40（base 滚动续传）</td>
-<td>多天未跑会漏的场景已由 last_incremented_ref 覆盖</td>
+<td>离线测试隔离</td>
+<td><code>PYTHONDONTWRITEBYTECODE=1 .venv/bin/python3 -B -m unittest discover -s doc_graph -p test_memory.py -v</code></td>
+<td><code>test_memory.py</code> 全程使用 <code>TemporaryDirectory</code> 隔离库；<strong>禁止在在线生产库上直接运行硬编码连接 <code>doc_graph.db</code> 的 <code>test_memory_layer.py</code> / <code>test_integration.py</code></strong></td>
 </tr>
 <tr>
-<td>有状态操作纪律</td>
-<td>任何写 DB 的操作先 <code>cp</code> 副本预演</td>
-<td>2026-10-22 freshness 误标事故教训</td>
+<td>受控回退</td>
+<td>先核对 <code>git status --short</code> 为空，再 <code>git revert --no-edit &lt;commit&gt;</code> + <code>systemctl --user restart doc-graph-mcp</code></td>
+<td>严禁不经工作区状态检查强行 <code>git reset --hard</code>；重启后用 <code>engineering-health/scripts/health.py --probe-doc-graph</code> 核验服务存活</td>
 </tr>
 <tr>
-<td>遥测</td>
-<td>doc_graph_telemetry.jsonl / query_telemetry.jsonl</td>
-<td>search-stats 消费，不依赖客户端会话日志</td>
+<td>旧索引全量重建</td>
+<td><code>python3 doc_graph/parser.py &lt;docs_root&gt; --db doc_graph.db</code></td>
+<td>单事务替换 <code>node</code>/<code>edge</code>/<code>doc_fts</code>，原地保留 <code>finding</code> 与 <code>memory_*</code> 表及文件 inode</td>
+</tr>
+<tr>
+<td>遥测日志</td>
+<td><code>doc_graph/doc_graph_telemetry.jsonl</code>、<code>query_telemetry.jsonl</code></td>
+<td>记录每次工具调用耗时、截断参数与 <code>n_results</code>，遥测异常不影响主查询</td>
 </tr>
 </tbody>
 </table>
-<h2 id="a-2026-10-23">附录 A 数据基线（2026-10-23）</h2>
+<h2 id="a-2026-12-01">附录 A 数据基线（2026-12-01）</h2>
+<p>以下数据来自 2026-12-01 对在线 <code>http://127.0.0.1:8930/mcp</code>（<code>b4b636f</code>）及只读备份库（<code>immutable=1</code>）的实测统计：</p>
 <ul>
-<li>doc_graph.db：2507 节点（document 271 / knowledge 1520 / symbol 716）/ 3527 边 / findings 120 条</li>
-<li><strong>符号锚定实测口径：111/120（92.5%）有锚点，9 条零锚点</strong>（多为过程性结论无代码符号可锚）——此前文档宣称"100% 锚定"为检查口径错误（查 symbols 列非空，<code>'[]'</code> 空数组也计入），2026-10-23 评审纠正</li>
-<li>重复摘要对 27（均为 archive 旧版 HLD 备份的真实内容重复）/ 空摘要 0</li>
-<li>重建五项验收：解析成功率 ≥95% / 重复边=0 / P2 路径残留=0 / diary 符号区分 / 符号边去重——全过</li>
+<li><strong><code>project-memory-v1</code>（跨项目记忆层）</strong>：已登记 <code>12</code> 个项目、<code>514</code> 篇当前活跃文档快照（<code>memory_document</code> 含历史版本共 <code>703</code> 条、<code>memory_chunk</code> 约 <code>8,530+</code> 切片）、<code>2,770</code> 条 <code>memory_edge</code>。</li>
+<li><strong><code>finding</code>（在线结论层）</strong>：总计 <code>408</code> 条，其中 <code>active</code> <code>306</code> 条（<code>scope="project"</code> <code>303</code> 条、<code>scope="portable"</code> <code>3</code> 条；<code>confirmed</code> <code>279</code> 条、<code>suspected</code> <code>27</code> 条）、<code>stale</code> <code>94</code> 条、<code>superseded</code> <code>6</code> 条、<code>revoked</code> <code>2</code> 条；<code>finding_symbol</code> <code>1,323</code> 条、<code>finding_revision</code> <code>12</code> 条、<code>finding_evidence</code> <code>276</code> 条。</li>
+<li><strong>历史 ADC4 文档索引层（<code>doc_graph.db</code>）</strong>：<code>node</code> <code>2,948</code> 个（<code>document</code> <code>293</code> / <code>knowledge</code> <code>1,915</code> / <code>symbol</code> <code>740</code>）、<code>edge</code> <code>3,960</code> 条。</li>
+<li><strong>代码语义图谱（<code>semantic_graph_full.db</code>）</strong>：<code>node</code> <code>5,929</code> 个、<code>edge</code> <code>27,918</code> 条。</li>
+<li><strong>分层预算实测收益（M03 14 组真实工程查询盲测）</strong>：有结论命中查询的单次返回字符数从改前 <code>8,231</code>—<code>66,508</code> 字符压缩至 L0 缺省预算下 <code>697</code>—<code>3,943</code> 字符（缩减 <code>88.94%</code>—<code>94.17%</code>），前排结论 ID 顺序 100% 保持，跨项目 <code>scope="project"</code> 零泄露。</li>
 </ul>
 <h2 id="b-2026-10-23">附录 B 评审驱动的修复记录（2026-10-23 第二轮循环）</h2>
 <p>干净上下文审查子代理抓出 1 P0 + 12 P1 + 14 P2，当日止血 6 项：</p>
@@ -2433,6 +2514,6 @@ stateDiagram-v2
 </tbody>
 </table>
 <p>验证：DB 副本冒烟五项全过（空参更新锚点保留 2/detail 保留/重复调用计数不增/revoke 生效且默认召回排除/排序键单调递减）。</p>
-<p><strong>已知未修（下轮候选）</strong>：P1-5 include_symbols 参数缺失（已补 caps 缓解）、P1-6 检索质量反馈闭环（rerank 重评触发条件结构性死循环——需轻量 thumbs-down 遥测）、P1-7 写耗时双峰（中位 0.2s/3 离群点贡献 79%，O-4 需先 profile 三成分再动）、P1-9 重建与在线写无锁协调、P1-10 接口合并治理失败（新工具 0 使用）、P1-11 写入校验零强制、P1-12 title 碎片化（B110 一主题 8 条）、P2 全量（CJK 单字 OR/同义表 15 组/BFS N+1/遥测无轮转等）——完整清单见本附录评审报告原文。</p>
+<p><strong>已知未修（历史遗留，部分已于后续版本解决）</strong>：P1-5 include_symbols 参数缺失（已补 caps 缓解）、P1-6 检索质量反馈闭环（rerank 重评触发条件结构性死循环——需轻量 thumbs-down 遥测）、P1-7 写耗时双峰（中位 0.2s/3 离群点贡献 79%，O-4 需先 profile 三成分再动）、P1-9 重建与在线写无锁协调（已由 <code>parser.py</code> 单事务重建 + WAL 解决）、P1-10 接口合并治理失败（新工具 0 使用）、P1-11 写入校验零强制（新 <code>memory_store</code> 路径已强制校验 <code>detail</code>/<code>conditions</code>/<code>evidence_key</code>）、P1-12 title 碎片化（B110 一主题 8 条）、P2 全量（CJK 单字 OR/同义表 15 组/BFS N+1/遥测无轮转等）——完整清单见本附录评审报告原文。</p>
 </body>
 </html>
