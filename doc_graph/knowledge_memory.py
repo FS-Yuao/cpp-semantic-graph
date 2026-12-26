@@ -41,6 +41,56 @@ def _hash(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+_REQUIRED_MEMORY_TABLES = (
+    "memory_project",
+    "memory_document",
+    "memory_chunk",
+    "memory_fts",
+    "memory_edge",
+)
+
+
+def _memory_schema_ready(conn: sqlite3.Connection) -> bool:
+    """只读校验 finding + memory 必需表、FTS 与迁移列是否已就绪。"""
+    if not fs._finding_schema_ready(conn):
+        return False
+    tables = {
+        r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    if not all(t in tables for t in _REQUIRED_MEMORY_TABLES):
+        return False
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(memory_document)").fetchall()}
+    return "status" in columns
+
+
+def connect_readonly(db_path):
+    """成熟库走只读连接免写锁；仅缺库或旧结构经进程锁调原写工厂初始化。"""
+    if os.path.exists(db_path):
+        conn = fs._open_readonly_conn(db_path)
+        try:
+            if _memory_schema_ready(conn):
+                return conn
+        except Exception:
+            conn.close()
+            raise
+        conn.close()
+    with fs._INIT_LOCK:
+        if os.path.exists(db_path):
+            conn = fs._open_readonly_conn(db_path)
+            try:
+                if _memory_schema_ready(conn):
+                    return conn
+            except Exception:
+                conn.close()
+                raise
+            conn.close()
+        init_conn = connect(db_path)
+        init_conn.close()
+        return fs._open_readonly_conn(db_path)
+
+
 def connect(db_path):
     conn = fs._get_conn(db_path)
     # Individual DDL is idempotent. The schema does not delete old tables/data.
@@ -294,7 +344,7 @@ def recall(project_id, keyword, db_path, revision="", include_portable=True,
     if not _is_strict_int(conditions_max_chars) or not 1 <= conditions_max_chars <= 4000:
         raise ValueError("conditions_max_chars must be an integer between 1 and 4000")
 
-    conn = connect(db_path)
+    conn = connect_readonly(db_path)
     try:
         project_root = _root(conn, project_id)
         # Filter by project BEFORE LIMIT; common words in other projects cannot
@@ -471,7 +521,7 @@ def get_memory(memory_id, project_id, db_path, offset=0, max_chars=12000, snapsh
         raise ValueError("invalid text page")
     if not isinstance(snapshot_hash, str) or not isinstance(revision, str):
         raise ValueError("snapshot_hash and revision must be strings")
-    conn = connect(db_path)
+    conn = connect_readonly(db_path)
     try:
         _root(conn, project_id)
         doc = conn.execute("""SELECT * FROM memory_document WHERE id=? AND (project_id=? OR id IN (
@@ -528,7 +578,7 @@ def supersede(project_id, old_id, replacement_id, reason, db_path):
 
 
 def status(db_path):
-    conn = connect(db_path)
+    conn = connect_readonly(db_path)
     try:
         return {"schema": "project-memory-v1", "projects": [dict(x) for x in conn.execute("SELECT * FROM memory_project")],
                 "documents": conn.execute("SELECT COUNT(*) FROM memory_document WHERE current=1").fetchone()[0],

@@ -47,8 +47,13 @@ mcp = FastMCP("doc-graph")
 TELEMETRY_PATH = os.path.join(SCRIPT_DIR, "doc_graph_telemetry.jsonl")
 
 
-def _count_results(out) -> int:
-    """数返回 JSON 里的条目数；非 JSON/解析失败记 -1"""
+def _count_results(out, *, allow_zero_list: bool = True) -> int:
+    """数返回 JSON 里的条目数；非 JSON/解析失败记 -1。
+
+    allow_zero_list=True：dict 存在 list 值时直接返回各 list 长度之和（含 0），
+    无 list 值时保留旧回退 len(d)。单对象工具传 allow_zero_list=False 避免辅助
+    空列表被误报为 0。
+    """
     try:
         d = json.loads(out) if isinstance(out, str) else out
     except Exception:
@@ -56,12 +61,18 @@ def _count_results(out) -> int:
     if isinstance(d, list):
         return len(d)
     if isinstance(d, dict):
-        n = sum(len(v) for v in d.values() if isinstance(v, list))
-        return n if n else (len(d) if d else 0)
+        lists = [v for v in d.values() if isinstance(v, list)]
+        if lists:
+            n = sum(len(v) for v in lists)
+            if allow_zero_list:
+                return n
+            return n if n else (len(d) if d else 0)
+        return len(d) if d else 0
     return -1
 
 
-def _telemetry(tool_name: str):
+def _telemetry(tool_name: str, *, allow_zero_list: bool = False,
+               include_recall_meta: bool = False):
     import functools
     import time as _time
 
@@ -69,12 +80,28 @@ def _telemetry(tool_name: str):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             t0 = _time.monotonic()
+            error_type = None
+            recall_meta: dict = {}
             try:
                 out = fn(*args, **kwargs)
-                n = _count_results(out)
+                n = _count_results(out, allow_zero_list=allow_zero_list)
+                if include_recall_meta:
+                    try:
+                        d = json.loads(out) if isinstance(out, str) else out
+                        if isinstance(d, dict):
+                            for k in ("matched_documents", "total_matched"):
+                                v = d.get(k)
+                                if isinstance(v, int) and not isinstance(v, bool):
+                                    recall_meta[k] = v
+                            tv = d.get("truncated")
+                            if isinstance(tv, bool):
+                                recall_meta["truncated"] = tv
+                    except Exception:
+                        pass
                 return out
-            except Exception:
+            except Exception as exc:
                 n = -1
+                error_type = type(exc).__name__
                 raise
             finally:
                 try:
@@ -85,6 +112,10 @@ def _telemetry(tool_name: str):
                         "n_results": n,
                         "duration_ms": round((_time.monotonic() - t0) * 1000, 1),
                     }
+                    if recall_meta:
+                        rec.update(recall_meta)
+                    if error_type is not None:
+                        rec["error_type"] = error_type
                     with open(TELEMETRY_PATH, "a", encoding="utf-8") as f:
                         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 except Exception:
@@ -96,7 +127,7 @@ def _telemetry(tool_name: str):
 # ─── 工具定义 ─────────────────────────────────────────────────
 
 @mcp.tool()
-@_telemetry("doc_graph_search_tool")
+@_telemetry("doc_graph_search_tool", allow_zero_list=True)
 def doc_graph_search_tool(
     keyword: str,
     depth: int = 2,
@@ -141,7 +172,7 @@ def doc_graph_search_tool(
 
 
 @mcp.tool()
-@_telemetry("list_documents")
+@_telemetry("list_documents", allow_zero_list=True)
 def list_documents(doc_type: str = "", status: str = "") -> str:
     """[deprecated → doc_admin(action=list)] 列出文档图谱中的所有文档，可按类型和状态过滤。
 
@@ -232,7 +263,7 @@ def record_finding_tool(
 
 
 @mcp.tool()
-@_telemetry("search_findings_tool")
+@_telemetry("search_findings_tool", allow_zero_list=True)
 def search_findings_tool(
     keyword: str = "",
     symbol: str = "",
@@ -394,7 +425,7 @@ def get_doc_stats() -> str:
 # 旧工具 docstring 标 deprecated 保留兜底，usage 归零后删除。
 
 @mcp.tool()
-@_telemetry("doc_search")
+@_telemetry("doc_search", allow_zero_list=True)
 def doc_search(
     keyword: str = "",
     scope: str = "all",
@@ -535,7 +566,7 @@ def memory_store(action: str, project_id: str, root: str = "", path: str = "",
 
 
 @mcp.tool()
-@_telemetry("memory_recall")
+@_telemetry("memory_recall", allow_zero_list=True, include_recall_meta=True)
 def memory_recall(project_id: str, keyword: str, revision: str = "",
                   include_portable: bool = True, include_history: bool = False,
                   limit: int = 10, view: str = "full",

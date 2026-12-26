@@ -735,6 +735,226 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(reconstructed, full_doc_text)
         self.assertEqual(hashlib.sha256(reconstructed.encode("utf-8")).hexdigest(), page["content_hash"])
 
+    def test_stage1_a_telemetry_zero_list_and_single_object_guard(self):
+        import mcp_server
+        telemetry_file = self.root / "stage1_a_telemetry.jsonl"
+        doc1 = self._capture_file("a", "hint1.md", "# Hint1\n\nhintonlytoken\n")
+        doc2 = self._capture_file("a", "hint2.md", "# Hint2\n\nhintonlytoken\n")
+
+        with patch.dict(os.environ, {"DOC_GRAPH_DB": self.db}), patch.object(mcp_server, "TELEMETRY_PATH", str(telemetry_file)):
+            # 1) Empty index, empty full, empty search_findings_tool -> n_results=0
+            mcp_server.memory_recall("a", "zznohit987", view="index")
+            mcp_server.memory_recall("a", "zznohit987", view="full")
+            mcp_server.search_findings_tool(keyword="zznohit987")
+            # 2) Document-hint-only index -> n_results=0, matched_documents=2
+            mcp_server.memory_recall("a", "hintonlytoken", view="index")
+            # 3) Add 1 finding with empty symbols/tags -> index n_results=1; memory_get must NOT be 0
+            f = self.remember(doc2, title="hintonlytoken rule", detail="Rule detail", conditions="Cond", symbols=[])
+            mcp_server.memory_recall("a", "hintonlytoken", view="index")
+            full_raw = mcp_server.memory_recall("a", "hintonlytoken", view="full")
+            full_obj = json.loads(full_raw)
+            expected_full_count = len(full_obj["findings"]) + len(full_obj["documents"]) + len(full_obj["edges"])
+            # 4) Budget-truncated index
+            mcp_server.memory_recall("a", "hintonlytoken", view="index", max_chars=250)
+            # 5) Single-object memory_get with empty auxiliary lists -> n_results > 0 (not fake 0)
+            get_raw = mcp_server.memory_get("a", f["id"])
+            get_obj = json.loads(get_raw)
+            self.assertEqual(get_obj["symbols"], [])
+            self.assertEqual(get_obj["tags"], [])
+            self.assertEqual(get_obj["history"], [])
+            # 6) Illegal supersede -> raises ValueError, logs n_results=-1 & error_type=ValueError
+            with self.assertRaises(ValueError):
+                mcp_server.memory_store(action="supersede", project_id="a", old_id=f["id"], replacement_id=f["id"], reason="same")
+
+        recs = [json.loads(line) for line in telemetry_file.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(recs[0]["n_results"], 0)
+        self.assertEqual(recs[0]["matched_documents"], 0)
+        self.assertEqual(recs[0]["total_matched"], 0)
+        self.assertIs(recs[0]["truncated"], False)
+        self.assertEqual(recs[1]["n_results"], 0)
+        self.assertEqual(recs[2]["n_results"], 0)
+        self.assertEqual(recs[3]["n_results"], 0)
+        self.assertEqual(recs[3]["matched_documents"], 2)
+        self.assertEqual(recs[3]["total_matched"], 0)
+        self.assertIs(recs[3]["truncated"], False)
+        self.assertEqual(recs[4]["n_results"], 1)
+        self.assertEqual(recs[4]["matched_documents"], 2)
+        self.assertEqual(recs[4]["total_matched"], 1)
+        self.assertIs(recs[4]["truncated"], False)
+        self.assertEqual(recs[5]["n_results"], expected_full_count)
+        self.assertEqual(recs[6]["n_results"], 0)
+        self.assertIs(recs[6]["truncated"], True)
+        self.assertGreater(recs[7]["n_results"], 0)
+        self.assertEqual(recs[8]["n_results"], -1)
+        self.assertEqual(recs[8]["error_type"], "ValueError")
+
+        # Direct helper checks: unparseable returns -1; single-object empty aux list fallback preserves >0
+        self.assertEqual(mcp_server._count_results("not-json"), -1)
+        self.assertEqual(mcp_server._count_results({"checked": 5, "detail": []}, allow_zero_list=False), 2)
+        self.assertEqual(mcp_server._count_results({"checked": 5, "detail": []}, allow_zero_list=True), 0)
+
+        # Telemetry write failure does not affect business result
+        bad_tel = str(self.root / "no_such_dir" / "tel.jsonl")
+        with patch.dict(os.environ, {"DOC_GRAPH_DB": self.db}), patch.object(mcp_server, "TELEMETRY_PATH", bad_tel):
+            out = json.loads(mcp_server.memory_recall("a", "hintonlytoken", view="index"))
+            self.assertEqual(out["returned_count"], 1)
+
+    def test_stage1_b_skip_embed_without_comparable_vector_candidates(self):
+        import struct
+        doc_a = self._capture_file("a", "vec_a.md", "# A\n\nsharedvectoken a\n")
+        doc_b = self._capture_file("b", "vec_b.md", "# B\n\nsharedvectoken b\n")
+        self.remember(doc_a, project_id="a", title="sharedvectoken in a", detail="no embedding")
+        fb = self.remember(doc_b, project_id="b", title="onlybvectoken in b", detail="no embedding")
+
+        vec_blob = struct.pack("4f", 0.5, 0.5, 0.5, 0.5)
+        with patch.object(fs, "_embed_one", return_value=vec_blob) as embed_spy:
+            # 1) Empty lexical hit -> 0 embed calls
+            fs.search_findings_with_total("zznevermatch999", db_path=self.db, project_id="a")
+            # 2) Cross-project lexical hit, project a has none -> 0 embed calls
+            fs.search_findings_with_total("onlybvectoken", db_path=self.db, project_id="a")
+            # 3) Local lexical hit, but embedding is NULL -> 0 embed calls
+            fs.search_findings_with_total("sharedvectoken", db_path=self.db, project_id="a")
+            self.assertEqual(embed_spy.call_count, 0)
+
+            # 4) Add real bytes embedding to project b's finding -> called once for project b
+            with memory.connect(self.db) as conn:
+                conn.execute("UPDATE finding SET embedding=? WHERE id=?", (vec_blob, fb["id"]))
+                conn.commit()
+            fs.search_findings_with_total("onlybvectoken", db_path=self.db, project_id="b")
+            self.assertEqual(embed_spy.call_count, 1)
+            # Project a still sees no comparable candidate -> still 1 call total
+            fs.search_findings_with_total("onlybvectoken", db_path=self.db, project_id="a")
+            self.assertEqual(embed_spy.call_count, 1)
+
+    def test_stage1_c_readonly_compat_and_lockfree_mature_db(self):
+        # 1) Missing DB auto-initializes cleanly
+        fresh_db = str(self.root / "fresh_ro.db")
+        st = memory.status(fresh_db)
+        self.assertEqual(st["documents"], 0)
+        items, ids = fs.search_findings_with_total("anything", db_path=fresh_db, project_id="a")
+        self.assertEqual((items, ids), ([], set()))
+
+        # 2) Old schema DB (missing memory_document.status) auto-migrates
+        old_db = str(self.root / "old_schema.db")
+        with sqlite3.connect(old_db) as conn:
+            conn.execute("CREATE TABLE memory_project(project_id TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)")
+            conn.execute("CREATE TABLE memory_document(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, path TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, content_hash TEXT NOT NULL, revision TEXT NOT NULL, created_at TEXT NOT NULL, current INTEGER NOT NULL)")
+            conn.commit()
+        self.assertEqual(memory.status(old_db)["documents"], 0)
+
+        # 3) Delete and recreate at same path (no permanent inode cache)
+        Path(fresh_db).unlink()
+        self.assertEqual(memory.status(fresh_db)["documents"], 0)
+
+        # 4) Concurrent first-time init on new DB
+        race_db = str(self.root / "race_init.db")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(lambda _: memory.status(race_db)["schema"], range(8)))
+        self.assertTrue(all(x == "project-memory-v1" for x in results))
+
+        # 5) Mature DB: read succeeds while writer holds BEGIN IMMEDIATE & trace has 0 write/DDL SQL
+        doc = self.capture("# Lockfree\n\nlockfreetoken content\n")
+        f = self.remember(doc, title="lockfreetoken rule", detail="Committed value")
+        writer = sqlite3.connect(self.db, timeout=5.0, isolation_level=None)
+        try:
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("UPDATE finding SET detail='uncommitted' WHERE id=?", (f["id"],))
+            rec = memory.recall("a", "lockfreetoken", self.db, view="index")
+            self.assertEqual(rec["returned_count"], 1)
+            got = memory.get_memory(f["id"], "a", self.db)
+            self.assertEqual(got["detail"], "Committed value")
+            self.assertGreaterEqual(memory.status(self.db)["documents"], 1)
+            items, _ = fs.search_findings_with_total("lockfreetoken", db_path=self.db, project_id="a")
+            self.assertEqual(len(items), 1)
+            writer.execute("ROLLBACK")
+        finally:
+            writer.close()
+
+        # 6) Trace callback on mature DB read confirms 0 DDL/DML/BEGIN IMMEDIATE/journal_mode
+        traced: list[str] = []
+        conn = memory.connect_readonly(self.db)
+        try:
+            conn.set_trace_callback(traced.append)
+            conn.execute("SELECT COUNT(*) FROM memory_project").fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(traced, ["SELECT COUNT(*) FROM memory_project"])
+
+    def test_stage1_c_literal_tilde_path_parity_and_corrupt_close(self):
+        # 1) Dual-DB regression: literal './~/db' vs expanded '$HOME/db' ('alt/db')
+        cwd = self.root / "tilde_cwd"
+        lit_dir = cwd / "~"
+        alt_dir = cwd / "alt"
+        lit_proj = cwd / "proj_lit"
+        alt_proj = cwd / "proj_alt"
+        for d in (lit_dir, alt_dir, lit_proj, alt_proj):
+            d.mkdir(parents=True)
+        alt_db = str(alt_dir / "db")
+        old_cwd = os.getcwd()
+        with patch.dict(os.environ, {"HOME": str(alt_dir)}):
+            os.chdir(cwd)
+            try:
+                memory.register_project("literal", str(lit_proj), "~/db")
+                memory.register_project("expanded", str(alt_proj), alt_db)
+                (lit_proj / "lit.md").write_text("# Lit\n\nliteralalphaone\n", encoding="utf-8")
+                (alt_proj / "alt.md").write_text("# Alt\n\nexpandedbetaone\n", encoding="utf-8")
+                d_lit = memory.capture_document("literal", "lit.md", "r1", "~/db")["document_id"]
+                d_alt = memory.capture_document("expanded", "alt.md", "r1", alt_db)["document_id"]
+                f_lit = memory.remember(
+                    "literal", "literalalphaone rule", "Literal detail", d_lit,
+                    "Literal condition", "~/db", revision="r1",
+                )
+                memory.remember(
+                    "expanded", "expandedbetaone rule", "Expanded detail", d_alt,
+                    "Expanded condition", alt_db, revision="r1",
+                )
+
+                # Read paths using literal "~/db" must all target ./~/db, never alt/db
+                st_lit = memory.status("~/db")
+                self.assertEqual([p["project_id"] for p in st_lit["projects"]], ["literal"])
+                rec_lit = memory.recall("literal", "literalalphaone", "~/db", view="index")
+                self.assertEqual([x["id"] for x in rec_lit["findings"]], [f_lit["id"]])
+                got_lit = memory.get_memory(f_lit["id"], "literal", "~/db")
+                self.assertEqual(got_lit["detail"], "Literal detail")
+                sf_lit, _ = fs.search_findings_with_total("literalalphaone", db_path="~/db", project_id="literal")
+                self.assertEqual([x["id"] for x in sf_lit], [f_lit["id"]])
+
+                # Write-after-read visibility on literal "~/db"
+                f_lit2 = memory.remember(
+                    "literal", "gammalitsecond rule", "Second literal detail", d_lit,
+                    "Literal condition 2", "~/db", revision="r1",
+                )
+                rec_lit2 = memory.recall("literal", "gammalitsecond", "~/db", view="index")
+                self.assertIn(f_lit2["id"], [x["id"] for x in rec_lit2["findings"]])
+
+                # alt/db must remain untouched with only 'expanded'
+                st_alt = memory.status(alt_db)
+                self.assertEqual([p["project_id"] for p in st_alt["projects"]], ["expanded"])
+                sf_alt, _ = fs.search_findings_with_total("gammalitsecond", db_path=alt_db, project_id="expanded")
+                self.assertEqual(sf_alt, [])
+            finally:
+                os.chdir(old_cwd)
+
+        # 2) Corrupt DB repeated open raises DatabaseError and closes fd deterministically
+        bad_db = self.root / "bad_corrupt.db"
+        bad_db.write_bytes(b"not a sqlite database" * 30)
+        bad_path = str(bad_db)
+        for _ in range(10):
+            with self.assertRaises(sqlite3.DatabaseError):
+                memory.status(bad_path)
+            with self.assertRaises(sqlite3.DatabaseError):
+                fs._get_readonly_conn(bad_path)
+        fd_dir = Path("/proc/self/fd")
+        if fd_dir.exists():
+            leaked = []
+            for entry in fd_dir.iterdir():
+                try:
+                    if os.readlink(entry) == bad_path:
+                        leaked.append(str(entry))
+                except OSError:
+                    pass
+            self.assertEqual(leaked, [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

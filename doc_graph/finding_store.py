@@ -19,8 +19,9 @@ finding 三表由本模块在线写入管理，parser 重建时通过 export/imp
 """
 
 from __future__ import annotations
-import os, sys, json, sqlite3, re, hashlib, subprocess
+import os, sys, json, sqlite3, re, hashlib, subprocess, threading
 from datetime import datetime
+from pathlib import Path
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB = os.path.join(SCRIPT_DIR, "doc_graph.db")
@@ -155,6 +156,79 @@ def _ensure_memory_metadata(conn):
 
 def _project(project_id=None):
     return project_id or os.environ.get("DOC_GRAPH_PROJECT", "adc4")
+
+
+_INIT_LOCK = threading.Lock()
+_REQUIRED_FINDING_TABLES = (
+    "finding",
+    "finding_symbol",
+    "finding_fts",
+    "finding_revision",
+    "finding_evidence",
+)
+_REQUIRED_FINDING_COLUMNS = (
+    "embedding",
+    "evidence_count",
+    "last_confirmed",
+    "project_id",
+    "scope",
+    "revision",
+    "conditions",
+    "source_document_id",
+)
+
+
+def _open_readonly_conn(db_path: str = DEFAULT_DB) -> sqlite3.Connection:
+    """打开短连接只读 SQLite（mode=ro + query_only=ON，不用 immutable）。"""
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA query_only=ON")
+        return conn
+    except Exception:
+        conn.close()
+        raise
+
+
+def _finding_schema_ready(conn: sqlite3.Connection) -> bool:
+    """只读校验 finding 必需表、FTS 与迁移列是否已就绪。"""
+    tables = {
+        r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    if not all(t in tables for t in _REQUIRED_FINDING_TABLES):
+        return False
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(finding)").fetchall()}
+    return all(c in columns for c in _REQUIRED_FINDING_COLUMNS)
+
+
+def _get_readonly_conn(db_path: str = DEFAULT_DB) -> sqlite3.Connection:
+    """成熟库走只读连接免写锁；仅缺库或旧结构经进程锁调原写工厂初始化。"""
+    if os.path.exists(db_path):
+        conn = _open_readonly_conn(db_path)
+        try:
+            if _finding_schema_ready(conn):
+                return conn
+        except Exception:
+            conn.close()
+            raise
+        conn.close()
+    with _INIT_LOCK:
+        if os.path.exists(db_path):
+            conn = _open_readonly_conn(db_path)
+            try:
+                if _finding_schema_ready(conn):
+                    return conn
+            except Exception:
+                conn.close()
+                raise
+            conn.close()
+        init_conn = _get_conn(db_path)
+        init_conn.close()
+        return _open_readonly_conn(db_path)
 
 
 def _get_conn(db_path: str = DEFAULT_DB) -> sqlite3.Connection:
@@ -327,7 +401,7 @@ def search_findings_with_total(
     project_id: str | None = None, include_portable: bool = False,
 ) -> tuple[list[dict], set[str]]:
     """检索经验结论并返回 (top_limit_items, all_matched_ids_in_scope)。"""
-    conn = _get_conn(db_path)
+    conn = _get_readonly_conn(db_path)
     try:
         statuses = [s.strip() for s in status.split(",") if s.strip()]
         ph = ",".join("?" * len(statuses))
@@ -375,13 +449,13 @@ def search_findings_with_total(
         # 【排序增强】而非独立召回源：仅在词法路有命中时对命中集做语义加权排序；
         # 词法零命中时不召回，避免"最不相关里挑最相关"的垃圾结果。
         # finding 库规模化后换 bge-m3/bge-base 可重新评估独立召回。
-        qblob = _embed_one(keyword, mode="query") if lexical_ids else None
+        vector_candidates = [r for r in rows if r["id"] in lexical_ids and r["embedding"]]
+        qblob = _embed_one(keyword, mode="query") if vector_candidates else None
         vec_scored: list[tuple[float, str]] = []
-        if qblob is not None and lexical_ids:
-            for r in rows:
-                if r["id"] in lexical_ids and r["embedding"]:
-                    sim = _cos_blob(qblob, r["embedding"])
-                    vec_scored.append((sim, r["id"]))
+        if qblob is not None:
+            for r in vector_candidates:
+                sim = _cos_blob(qblob, r["embedding"])
+                vec_scored.append((sim, r["id"]))
             vec_scored.sort(reverse=True)
         vector_ids = [fid for _, fid in vec_scored[:limit * 2]]
 
@@ -445,7 +519,7 @@ def get_findings_by_symbols_with_total(
     if not names:
         return [], set()
 
-    conn = _get_conn(db_path)
+    conn = _get_readonly_conn(db_path)
     try:
         ph = ",".join("?" * len(names))
         rows = conn.execute(f"""
